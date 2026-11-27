@@ -431,44 +431,6 @@ menu_fzf_multi() {
   printf '%s' "${cleaned}"
 }
 
-menu_flags_from_preset() {
-  local preset=$1
-  case "${preset}" in
-    none* | "" ) ;;
-    "-refresh=false (default)" | "-refresh=false")
-      printf '%s\n' -refresh=false
-      ;;
-    "-refresh=false -lock=false")
-      printf '%s\n' -refresh=false
-      printf '%s\n' -lock=false
-      ;;
-    "-json")
-      printf '%s\n' -json
-      ;;
-    *)
-      printf '%s\n' "${preset}"
-      ;;
-  esac
-}
-
-menu_pick_flag_preset() {
-  local command=$1
-  case "${command}" in
-    plan|apply)
-      menu_fzf_one "flags (then run)" \
-        "-refresh=false (default)" \
-        "-refresh=false -lock=false" \
-        "none"
-      ;;
-    output)
-      menu_fzf_one "flags (then run)" "none" "-json"
-      ;;
-    *)
-      menu_fzf_one "flags (then run)" "none"
-      ;;
-  esac
-}
-
 menu_collect_units() {
   local -a out=()
   local team env dir

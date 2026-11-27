@@ -70,6 +70,7 @@ Secrets: TF_VAR_* in gitignored .env — not -var= on the CLI.
 
 Auto-init: like root tf — \`init -reconfigure -backend-config=backend.hcl\` before validate/plan/apply/output/state (not fmt).
 State rm/mv/push/pull: TF_STATE_CONFIRM=yes (same as root tf).
+Safety: mutations reject -lock=false; apply/destroy reject -auto-approve; -replace requires -target.
 EOF
 }
 
@@ -225,6 +226,7 @@ run_terraform() {
   shift
 
   reject_unsupported_cli_flags "$@"
+  enforce_tf_policy "${command}" "$@"
   guard_state_mutation "${command}" "$@"
   ensure_tf_version
 
@@ -703,11 +705,24 @@ run_prepared_stack() {
     fi
   fi
 
-  if [ "${#run_flags[@]}" -gt 0 ]; then
-    run_terraform "${COMMAND}" "${run_flags[@]}"
-  else
-    run_terraform "${COMMAND}"
-  fi
+  prepare_plan_flags "${COMMAND}" "${label}" ${run_flags[@]+"${run_flags[@]}"}
+  run_flags=(${PREPARED_FLAGS[@]+"${PREPARED_FLAGS[@]}"})
+
+  case "${COMMAND}" in
+    plan)
+      wrapper_feature_run_plan_apply "${WORK_DIR}" plan ${run_flags[@]+"${run_flags[@]}"}
+      ;;
+    apply)
+      wrapper_feature_run_plan_apply "${WORK_DIR}" apply ${run_flags[@]+"${run_flags[@]}"}
+      ;;
+    *)
+      if [ "${#run_flags[@]}" -gt 0 ]; then
+        run_terraform "${COMMAND}" "${run_flags[@]}"
+      else
+        run_terraform "${COMMAND}"
+      fi
+      ;;
+  esac
 }
 
 run_base_unit() {

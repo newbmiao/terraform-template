@@ -21,6 +21,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 TF_DIR="${ROOT}/tf"
 export TEMPLATE_WRAPPER_ROOT="${ROOT}"
 export TEMPLATE_TF_DIR="${TF_DIR}"
+export TF_WRAPPER_REPO_ROOT="${ROOT}"
 
 unset TF_LOG TF_LOG_PATH TF_LOG_PROVIDER TF_LOG_SDK 2>/dev/null || true
 unset TF_CLI_ARGS TF_CLI_ARGS_plan TF_CLI_ARGS_apply TF_CLI_ARGS_validate TF_CLI_ARGS_destroy 2>/dev/null || true
@@ -49,10 +50,16 @@ if [ -f "${TF_DIR}/terraform.config.auto.sh" ]; then
   source "${TF_DIR}/terraform.config.auto.sh"
 fi
 
+# shellcheck source=tf/tf-lock-policy.sh
+source "${TF_DIR}/tf-lock-policy.sh"
+# shellcheck source=tf/tf-feature.config.sh
+source "${TF_DIR}/tf-feature.config.sh"
 # shellcheck source=tf/terraform-lib.sh
 source "${TF_DIR}/terraform-lib.sh"
 # shellcheck source=tf/terraform-menu.sh
 source "${TF_DIR}/terraform-menu.sh"
+# shellcheck source=tf/tf-wrapper-features.sh
+source "${TF_DIR}/tf-wrapper-features.sh"
 
 wrapper_refresh_catalog
 wrapper_ensure_config_bootstrap

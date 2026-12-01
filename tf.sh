@@ -54,6 +54,10 @@ fi
 source "${TF_DIR}/tf-lock-policy.sh"
 # shellcheck source=tf/tf-feature.config.sh
 source "${TF_DIR}/tf-feature.config.sh"
+if [ -f "${TF_DIR}/tf-conftest-plan.sh" ]; then
+  # shellcheck source=tf/tf-conftest-plan.sh
+  source "${TF_DIR}/tf-conftest-plan.sh"
+fi
 # shellcheck source=tf/terraform-lib.sh
 source "${TF_DIR}/terraform-lib.sh"
 # shellcheck source=tf/terraform-menu.sh
@@ -76,6 +80,10 @@ case "${1:-}" in
     shift
     wrapper_cmd_conf "$@"
     exit $?
+    ;;
+  install)
+    shift
+    exec "${TF_DIR}/install.sh" "$@"
     ;;
 esac
 

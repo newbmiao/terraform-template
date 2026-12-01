@@ -8,6 +8,22 @@
 PREPARED_FLAGS=()
 TF_PLAN_OUTPUT=""
 
+if ! declare -F _tf_conftest_maybe_run >/dev/null 2>&1; then
+	_tf_conftest_maybe_run() {
+		return 0
+	}
+fi
+if ! declare -F _tf_conftest_maybe_cleanup >/dev/null 2>&1; then
+	_tf_conftest_maybe_cleanup() {
+		return 0
+	}
+fi
+if ! declare -F _tf_conftest_apply_if_gated >/dev/null 2>&1; then
+	_tf_conftest_apply_if_gated() {
+		return 2
+	}
+fi
+
 tf_wrapper_repo_root() {
   if [ -n "${TF_WRAPPER_REPO_ROOT:-}" ]; then
     printf '%s' "${TF_WRAPPER_REPO_ROOT}"
@@ -117,6 +133,24 @@ flags_has_detailed_exitcode() {
   return 1
 }
 
+flags_has_plan_out() {
+  local arg
+  for arg in "$@"; do
+    case "${arg}" in
+      -out | -out=*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# Bash 3.2: sets WRAPPER_PLAN_TAIL with -out/-no-color once when TF_PLAN_OUTPUT is set.
+wrapper_plan_tail_flags() {
+  WRAPPER_PLAN_TAIL=()
+  if [ -n "${TF_PLAN_OUTPUT:-}" ] && ! flags_has_plan_out "$@"; then
+    WRAPPER_PLAN_TAIL=("-out=${TF_PLAN_OUTPUT}" -no-color)
+  fi
+}
+
 flags_has_refresh_only() {
   local arg
   for arg in "$@"; do
@@ -189,13 +223,24 @@ run_plan_detailed_exitcode() {
   local chdir=$1
   shift
   local -a args=("$@")
+  local -a tail=()
   local ec=0
 
-  tf_feature_print_cmd "${chdir}" "${args[@]}"
+  wrapper_plan_tail_flags "${args[@]}"
+  tail=(${WRAPPER_PLAN_TAIL[@]+"${WRAPPER_PLAN_TAIL[@]}"})
+  tf_feature_print_cmd "${chdir}" "${args[@]}" ${tail[@]+"${tail[@]}"}
   set +e
-  terraform -chdir="${chdir}" "${args[@]}"
+  terraform -chdir="${chdir}" "${args[@]}" ${tail[@]+"${tail[@]}"}
   ec=$?
   set -e
+  if [ "${ec}" -eq 0 ] || [ "${ec}" -eq 2 ]; then
+    if [ -n "${TF_PLAN_OUTPUT:-}" ]; then
+      if ! _tf_conftest_maybe_run "${chdir}" "${TF_PLAN_OUTPUT}"; then
+        ec=1
+      fi
+    fi
+    _tf_conftest_maybe_cleanup
+  fi
   if flags_has_refresh_only "${args[@]}"; then
     case "${ec}" in
       0) log "No remote/state differences (refresh-only)" ;;
@@ -218,34 +263,61 @@ run_plan_with_summary() {
   local chdir=$1
   shift
   local -a args=("$@")
+  local -a tail=()
   local report_path
+
+  wrapper_plan_tail_flags "${args[@]}"
+  tail=(${WRAPPER_PLAN_TAIL[@]+"${WRAPPER_PLAN_TAIL[@]}"})
 
   if [ -z "${TF_PLAN_OUTPUT}" ]; then
     tf_feature_print_cmd "${chdir}" "${args[@]}"
-    terraform -chdir="${chdir}" "${args[@]}"
-    return
+    if ! terraform -chdir="${chdir}" "${args[@]}"; then
+      return 1
+    fi
+    _tf_conftest_maybe_cleanup
+    return 0
   fi
 
   report_path="${TF_PLAN_OUTPUT%.tfplan}.txt"
   : >"${report_path}"
   chmod 600 "${report_path}"
-  tf_feature_print_cmd "${chdir}" "${args[@]}"
+  tf_feature_print_cmd "${chdir}" "${args[@]}" ${tail[@]+"${tail[@]}"}
   log "Full plan report: ${report_path}"
-  if ! terraform -chdir="${chdir}" "${args[@]}" >"${report_path}" 2>&1; then
+  if ! terraform -chdir="${chdir}" "${args[@]}" ${tail[@]+"${tail[@]}"} >"${report_path}" 2>&1; then
     cat "${report_path}" >&2
+    _tf_conftest_maybe_cleanup
     return 1
   fi
   log "Saved plan file: ${TF_PLAN_OUTPUT}"
   log "Changed resources:"
   rg -e '^  # |^Plan:|^No changes' "${report_path}" >&2 || true
+  if rg -q -e '^No changes' "${report_path}"; then
+    log "No changes; skipping conftest."
+    _tf_conftest_maybe_cleanup
+    return 0
+  fi
+  if ! _tf_conftest_maybe_run "${chdir}" "${TF_PLAN_OUTPUT}"; then
+    _tf_conftest_maybe_cleanup
+    return 1
+  fi
+  _tf_conftest_maybe_cleanup
 }
 
 run_apply_with_review() {
   local chdir=$1
   shift
-  local -a plan_args=(plan -compact-warnings "-out=${TF_PLAN_OUTPUT}" -no-color "$@")
+  local -a extra=("$@")
+  local -a plan_args=(plan -compact-warnings)
   local report_path="${TF_PLAN_OUTPUT%.tfplan}.txt"
   local answer
+
+  wrapper_plan_tail_flags "${extra[@]}"
+  if [ ${#WRAPPER_PLAN_TAIL[@]} -gt 0 ]; then
+    plan_args+=("${WRAPPER_PLAN_TAIL[@]}")
+  elif [ -n "${TF_PLAN_OUTPUT:-}" ]; then
+    plan_args+=("-out=${TF_PLAN_OUTPUT}" -no-color)
+  fi
+  plan_args+=("${extra[@]}")
 
   : >"${report_path}"
   chmod 600 "${report_path}"
@@ -259,8 +331,11 @@ run_apply_with_review() {
   log "Changed resources:"
   rg -e '^  # |^Plan:|^No changes' "${report_path}" >&2 || true
   if rg -q -e '^No changes' "${report_path}"; then
-    log "No changes; skipping apply."
+    log "No changes; skipping conftest and apply."
     return 0
+  fi
+  if ! _tf_conftest_maybe_run "${chdir}" "${TF_PLAN_OUTPUT}"; then
+    return 1
   fi
   printf 'Apply this saved plan? [y/N] ' >&2
   if ! read -r answer </dev/tty 2>/dev/null; then
@@ -319,6 +394,14 @@ wrapper_feature_run_plan_apply() {
   local -a extra=("$@")
   local -a compact=()
 
+  # Keep portable callers safe when plan/apply bypass their generic runner.
+  if declare -F reject_unsupported_cli_flags >/dev/null 2>&1; then
+    reject_unsupported_cli_flags ${extra[@]+"${extra[@]}"}
+  fi
+  if declare -F enforce_tf_policy >/dev/null 2>&1; then
+    enforce_tf_policy "${command}" ${extra[@]+"${extra[@]}"}
+  fi
+
   if [[ "${command}" == plan || "${command}" == apply ]]; then
     compact=(-compact-warnings)
   fi
@@ -332,9 +415,16 @@ wrapper_feature_run_plan_apply() {
       fi
       ;;
     apply)
+      local gated_ec=2
       if [ -n "${TF_PLAN_OUTPUT}" ]; then
         run_apply_with_review "${chdir}" ${extra[@]+"${extra[@]}"}
       else
+        # set -e: return 2 = run normal apply — must use || gated_ec=$?
+        gated_ec=0
+        _tf_conftest_apply_if_gated "${chdir}" ${extra[@]+"${extra[@]}"} || gated_ec=$?
+        if [ "${gated_ec}" -eq 0 ] || [ "${gated_ec}" -eq 1 ]; then
+          return "${gated_ec}"
+        fi
         tf_feature_print_cmd "${chdir}" apply ${compact[@]+"${compact[@]}"} ${extra[@]+"${extra[@]}"}
         terraform -chdir="${chdir}" apply ${compact[@]+"${compact[@]}"} ${extra[@]+"${extra[@]}"}
       fi

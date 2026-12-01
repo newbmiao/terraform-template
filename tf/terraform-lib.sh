@@ -708,6 +708,18 @@ run_prepared_stack() {
   prepare_plan_flags "${COMMAND}" "${label}" ${run_flags[@]+"${run_flags[@]}"}
   run_flags=(${PREPARED_FLAGS[@]+"${PREPARED_FLAGS[@]}"})
 
+  if type tf_conftest_prepare_plan_out &>/dev/null; then
+    tf_conftest_prepare_plan_out "${WORK_DIR}" "${COMMAND}" ${run_flags[@]+"${run_flags[@]}"}
+    case "${COMMAND}" in
+      plan | apply) ;;
+      *)
+        if [ ${#TF_CONFTEST_PLAN_EXTRA_FLAGS[@]} -gt 0 ]; then
+          run_flags+=("${TF_CONFTEST_PLAN_EXTRA_FLAGS[@]}")
+        fi
+        ;;
+    esac
+  fi
+
   case "${COMMAND}" in
     plan)
       wrapper_feature_run_plan_apply "${WORK_DIR}" plan ${run_flags[@]+"${run_flags[@]}"}

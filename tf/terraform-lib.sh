@@ -48,11 +48,21 @@ Usage:
   ./tf.sh base|b <scope> <command> [flags]
   ./tf.sh infra|i <team> <environment> <command> [flags]
 
+Features:
+  Auto-discovered workspace config, interactive menus, automatic backend init
+  Safe state/mutation guards, saved-plan review, Conftest plan policies
+  Pre-commit: TFLint/OPA + tfpolicy tests · Pre-push: Checkov
+
+Setup:
+  ./tf.sh conf [-g]                 show or regenerate workspace config
+  ./tf.sh install [all|conftest|hooks]  install tools or Git hooks (default: all)
+
 Shorthand:
   b / i                     base / infra layer
   -ip / -ia / -iv           plan / apply / validate (instead of command word)
-  -it                       plan/apply/… + fzf -target menu (per stack; after init)
-  -i                        fzf step menu (optional -ip/-ia/-iv/-it); brew install fzf
+  -io / -ioj                output / output -json
+  -it                       scoped plan/apply + fzf -target menu (per stack; after init)
+  -i                        fzf step menu (optional shorthand above); brew install fzf
   <scope|team|env>          comma list, multiple args, or all
   (no args)                 -i menu · b|i without command → -i with preselect
 
@@ -70,7 +80,8 @@ Secrets: TF_VAR_* in gitignored .env — not -var= on the CLI.
 
 Auto-init: like root tf — \`init -reconfigure -backend-config=backend.hcl\` before validate/plan/apply/output/state (not fmt).
 State rm/mv/push/pull: TF_STATE_CONFIRM=yes (same as root tf).
-Safety: mutations reject -lock=false; apply/destroy reject -auto-approve; -replace requires -target.
+Safety: destroy needs TF_ALLOW_DESTROY=1 and -target; apply/destroy reject -auto-approve;
+  state mutations reject -lock=false; -replace needs -target.
 EOF
 }
 
@@ -148,29 +159,7 @@ apply_auto_tfvars() {
 ensure_tf_version() {
   [ -f "${ROOT}/.terraform-version" ] || return 0
   command -v tfenv >/dev/null 2>&1 || return 0
-  TFENV_AUTO_INSTALL=true tfenv use "$(tr -d '[:space:]' < "${ROOT}/.terraform-version")" >/dev/null 2>&1 || true
-}
-
-# --- terraform invoke (mirror tf/tf-base.sh: init -reconfigure -backend-config) ---
-terraform_init_backend() {
-  local work_dir=$1
-  local backend_config=$2
-  local quiet=$3
-  shift 3
-  local -a cmd=(terraform -chdir="${work_dir}" init -input=false -reconfigure)
-  [ -n "${backend_config}" ] && [ -f "${backend_config}" ] && cmd+=(-backend-config="${backend_config}")
-  if [ $# -gt 0 ]; then
-    cmd+=("$@")
-  fi
-  if [ "${quiet}" -eq 1 ]; then
-    "${cmd[@]}" >/dev/null 2>&1
-  else
-    "${cmd[@]}"
-  fi
-}
-
-run_stack_init() {
-  terraform_init_backend "${WORK_DIR}" "${BACKEND_CONFIG}" 0 "$@"
+  TFENV_AUTO_INSTALL=true tfenv use "$(tr -d '[:space:]' <"${ROOT}/.terraform-version")" >/dev/null 2>&1 || true
 }
 
 # Parent pattern for -it / dependency probes: init + state list (init may be quiet).
@@ -186,48 +175,17 @@ terraform_init_then_state_list() {
     set +a
   fi
 
-  terraform_init_backend "${work_dir}" "${backend_config}" 1 \
-    && terraform -chdir="${work_dir}" state list 2>/dev/null
+  TF_EXEC_AUTO_INIT_INPUT_FALSE=1
+  TF_EXEC_BACKEND_IF_EXISTS=1
+  tf_exec_run_auto_init "${work_dir}" "${backend_config}" silent 0 \
+    && tf_exec_terraform "${work_dir}" state list 2>/dev/null
 }
 
-ensure_init() {
-  run_stack_init || return 1
-}
-
-guard_state_mutation() {
-  local command=$1
-  shift
-  local -a flags=("$@")
-  local help_cmd="${TF_HELP_CMD:-./tf.sh}"
-
-  [ "${command}" = "state" ] || return 0
-  [ ${#flags[@]} -gt 0 ] || return 0
-
-  case "${flags[0]}" in
-    rm | mv | push | pull)
-      if [ "${TF_STATE_CONFIRM:-}" != "yes" ]; then
-        log "Error: terraform state ${flags[0]} blocked — set TF_STATE_CONFIRM=yes after explicit approval"
-        log "  Example: TF_STATE_CONFIRM=yes ${help_cmd} … state ${flags[0]} …"
-        exit 1
-      fi
-      ;;
-  esac
-}
-
-command_needs_init() {
-  case "$1" in
-    init|fmt|output) return 1 ;;
-    *) return 0 ;;
-  esac
-}
-
-run_terraform() {
+template_before_ordinary_command() {
   local command="$1"
   shift
 
   reject_unsupported_cli_flags "$@"
-  enforce_tf_policy "${command}" "$@"
-  guard_state_mutation "${command}" "$@"
   ensure_tf_version
 
   case "${command}" in
@@ -239,19 +197,6 @@ run_terraform() {
       log "Note: mark sensitive values in Terraform outputs; prefer named outputs over -json in shared logs."
       ;;
   esac
-
-  local -a tf=(terraform -chdir="${WORK_DIR}")
-
-  if [ "${command}" = "init" ]; then
-    run_stack_init "$@"
-    return
-  fi
-
-  if [ "$#" -gt 0 ]; then
-    "${tf[@]}" "${command}" "$@"
-  else
-    "${tf[@]}" "${command}"
-  fi
 }
 
 # --- discovery / CSV batch tokens ---
@@ -521,7 +466,7 @@ split_csv() {
 
 is_command_token() {
   case "$1" in
-    init|plan|apply|validate|fmt|output|destroy|import|taint|untaint|refresh|providers|version|workspace|state)
+    init|plan|apply|validate|fmt|output|show|destroy|import|taint|untaint|refresh|providers|version|workspace|state)
       return 0
       ;;
     *)
@@ -532,7 +477,7 @@ is_command_token() {
 
 is_meta_token() {
   case "$1" in
-    -ip|-ia|-iv|-i|-it|-h|--help)
+    -ip|-ia|-iv|-io|-ioj|-i|-it|-h|--help)
       return 0
       ;;
     *)
@@ -565,7 +510,7 @@ batch_args_have_command() {
       return 0
     fi
     case "${arg}" in
-      -ip|-ia|-iv) return 0 ;;
+      -ip|-ia|-iv|-io|-ioj) return 0 ;;
     esac
   done
   return 1
@@ -601,15 +546,20 @@ resolve_command_and_flags() {
       -ip) COMMAND=plan ;;
       -ia) COMMAND=apply ;;
       -iv) COMMAND=validate ;;
+      -io) COMMAND=output ;;
+      -ioj)
+        COMMAND=output
+        FLAGS+=("-json")
+        ;;
       -i)
         if [ -z "${COMMAND}" ]; then
-          COMMAND=apply
+          COMMAND="$(tf_interactive_default_command)"
         fi
         ;;
       -it)
         MENU_PICK_TARGET=1
         if [ -z "${COMMAND}" ]; then
-          COMMAND=apply
+          COMMAND=plan
         fi
         ;;
       -h|--help)
@@ -630,7 +580,11 @@ resolve_command_and_flags() {
   done
 
   if [ -z "${COMMAND}" ]; then
-    log "Error: missing command (plan, apply, … or -ip / -ia / -iv / -it)"
+    log "Error: missing command (plan, apply, … or -ip / -ia / -iv / -io / -ioj / -it)"
+    exit 1
+  fi
+  if [ -n "${MENU_PICK_TARGET:-}" ] && [ "${COMMAND}" != plan ] && [ "${COMMAND}" != apply ]; then
+    log "Error: -it supports plan/apply; destroy requires explicit -target flags"
     exit 1
   fi
 }
@@ -685,11 +639,6 @@ run_prepared_stack() {
   local -a run_flags=()
 
   log "==> ${label}"
-  if [ "${COMMAND}" = "output" ]; then
-    terraform_init_backend "${WORK_DIR}" "${BACKEND_CONFIG}" 1 || return 1
-  elif command_needs_init "${COMMAND}"; then
-    ensure_init || return 1
-  fi
 
   if [ "${#FLAGS[@]}" -gt 0 ]; then
     run_flags=("${FLAGS[@]}")
@@ -708,6 +657,13 @@ run_prepared_stack() {
   prepare_plan_flags "${COMMAND}" "${label}" ${run_flags[@]+"${run_flags[@]}"}
   run_flags=(${PREPARED_FLAGS[@]+"${PREPARED_FLAGS[@]}"})
 
+  case "${COMMAND}" in
+    apply | show)
+      normalize_plan_file_args "${COMMAND}" ${run_flags[@]+"${run_flags[@]}"}
+      run_flags=(${PREPARED_FLAGS[@]+"${PREPARED_FLAGS[@]}"})
+      ;;
+  esac
+
   if type tf_conftest_prepare_plan_out &>/dev/null; then
     tf_conftest_prepare_plan_out "${WORK_DIR}" "${COMMAND}" ${run_flags[@]+"${run_flags[@]}"}
     case "${COMMAND}" in
@@ -720,21 +676,19 @@ run_prepared_stack() {
     esac
   fi
 
-  case "${COMMAND}" in
-    plan)
-      wrapper_feature_run_plan_apply "${WORK_DIR}" plan ${run_flags[@]+"${run_flags[@]}"}
-      ;;
-    apply)
-      wrapper_feature_run_plan_apply "${WORK_DIR}" apply ${run_flags[@]+"${run_flags[@]}"}
-      ;;
-    *)
-      if [ "${#run_flags[@]}" -gt 0 ]; then
-        run_terraform "${COMMAND}" "${run_flags[@]}"
-      else
-        run_terraform "${COMMAND}"
-      fi
-      ;;
-  esac
+  TF_EXEC_GUARD_ARGS=(${run_flags[@]+"${run_flags[@]}"})
+  TF_EXEC_PRINT_COMMANDS=0
+  TF_EXEC_AUTO_INIT_INPUT_FALSE=1
+  TF_EXEC_BACKEND_IF_EXISTS=1
+  TF_EXEC_EXPLICIT_INIT_INPUT_FALSE=1
+  TF_EXEC_STATE_INIT_MODE=normal
+  TF_EXEC_OUTPUT_INIT_MODE=silent
+  TF_EXEC_OUTPUT_INIT_PRINT=0
+  TF_EXEC_MUTATION_COMPACT=0
+  TF_EXEC_GUARD_TIMING=after-init
+  TF_EXEC_BEFORE_ORDINARY_FN=template_before_ordinary_command
+  tf_exec_run_prepared_unit "${WORK_DIR}" "${BACKEND_CONFIG}" "${COMMAND}" \
+    ${run_flags[@]+"${run_flags[@]}"}
 }
 
 run_base_unit() {

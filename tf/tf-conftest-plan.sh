@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Conftest (OPA) on terraform plan JSON when <stack>/policies/*.rego exists.
-# Bash 3.2–safe. Optional: omit this file + stubs in tf-wrapper-features stay no-op.
+# Bash 3.2–safe. Disable with TF_CONFTEST_AUTO=0 when policies are not required.
 #
 # TF_CONFTEST_AUTO=0     skip conftest entirely
 # TF_CONFTEST_SKIP=1     run conftest; log violations but do not fail plan/apply
@@ -58,23 +58,17 @@ tf_conftest_user_has_out() {
 tf_conftest_plan_has_changes() {
 	local chdir=$1
 	local plan_file=$2
-	local json
 
 	[ -f "${plan_file}" ] || return 1
-	json="$(terraform -chdir="${chdir}" show -json "${plan_file}" 2>/dev/null)" || return 1
 
 	if command -v jq >/dev/null 2>&1; then
-		printf '%s' "${json}" | jq -e '[.resource_changes[]? | select(.change.actions != ["no-op"])] | length > 0' >/dev/null
-		return $?
+		terraform -chdir="${chdir}" show -json "${plan_file}" 2>/dev/null \
+			| jq -e '[.resource_changes[]? | select(.change.actions != ["no-op"])] | length > 0' >/dev/null
+		return
 	fi
 
-	if printf '%s' "${json}" | grep -q '"actions":\["delete"\]\|"actions":\["create"\]\|"actions":\["update"\]'; then
-		return 0
-	fi
-	if printf '%s' "${json}" | grep -qE '"actions":\[[^]]*"create"|"actions":\[[^]]*"delete"|"actions":\[[^]]*"update"'; then
-		return 0
-	fi
-	return 1
+	terraform -chdir="${chdir}" show -json "${plan_file}" 2>/dev/null \
+		| grep -qE '"actions":\[[^]]*"(create|delete|update)"'
 }
 
 # plan|apply: ensure -out unless user/--save-plan already set TF_PLAN_OUTPUT.
@@ -105,29 +99,14 @@ tf_conftest_prepare_plan_out() {
 	log "Conftest: plan -out ${TF_CONFTEST_TMP_PLAN}"
 }
 
-tf_conftest_resolve_plan_file() {
-	local plan_file="${1:-}"
-
-	if [ -n "${plan_file}" ]; then
-		printf '%s' "${plan_file}"
-		return 0
-	fi
-	if [ -n "${TF_PLAN_OUTPUT:-}" ]; then
-		printf '%s' "${TF_PLAN_OUTPUT}"
-		return 0
-	fi
-	return 1
-}
-
 tf_conftest_run_plan() {
 	local chdir=$1
-	local plan_file="${2:-}"
+	local resolved="${2:-${TF_PLAN_OUTPUT:-}}"
 
 	[ "${TF_CONFTEST_AUTO:-1}" = "0" ] && return 0
 	tf_conftest_stack_enabled "${chdir}" || return 0
 
-	local resolved
-	resolved="$(tf_conftest_resolve_plan_file "${plan_file}")" || {
+	[ -n "${resolved}" ] || {
 		log "Error: conftest needs a plan file (-out or --save-plan)"
 		return 1
 	}
@@ -141,6 +120,13 @@ tf_conftest_run_plan() {
 		return 0
 	fi
 
+	tf_conftest_test_plan "${chdir}" "${resolved}"
+}
+
+tf_conftest_test_plan() {
+	local chdir=$1
+	local plan_file=$2
+
 	if ! tf_conftest_ensure_cli; then
 		log "Error: policies/*.rego present but conftest not available (run: tf install)"
 		return 1
@@ -148,7 +134,7 @@ tf_conftest_run_plan() {
 
 	local policies_dir="${chdir}/policies"
 	log "Conftest: ${policies_dir}"
-	if terraform -chdir="${chdir}" show -json "${resolved}" | conftest test -p "${policies_dir}" -; then
+	if terraform -chdir="${chdir}" show -json "${plan_file}" | conftest test -p "${policies_dir}" -; then
 		return 0
 	fi
 	if _tf_conftest_skip_block; then
@@ -159,19 +145,10 @@ tf_conftest_run_plan() {
 }
 
 tf_conftest_cleanup_tmp() {
-	if [ -n "${TF_CONFTEST_TMP_PLAN:-}" ] && [ -f "${TF_CONFTEST_TMP_PLAN}" ]; then
+	if [ -n "${TF_CONFTEST_TMP_PLAN:-}" ]; then
 		rm -f "${TF_CONFTEST_TMP_PLAN}"
 		TF_CONFTEST_TMP_PLAN=""
 	fi
-}
-
-# Wrapper integration API (called from tf-wrapper-features.sh)
-_tf_conftest_maybe_run() {
-	tf_conftest_run_plan "$@" || return 1
-}
-
-_tf_conftest_maybe_cleanup() {
-	tf_conftest_cleanup_tmp
 }
 
 # 0 = handled apply (gated), 1 = error, 2 = caller should run normal apply
@@ -216,7 +193,7 @@ tf_conftest_apply_gated() {
 		return 0
 	fi
 
-	if ! tf_conftest_run_plan "${chdir}" "${tmp_plan}"; then
+	if ! tf_conftest_test_plan "${chdir}" "${tmp_plan}"; then
 		rm -f "${tmp_plan}"
 		return 1
 	fi

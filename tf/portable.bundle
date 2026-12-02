@@ -1,0 +1,14 @@
+# Portable tf components. This file controls module load order and template packaging.
+# Format: <role> <filename>
+#   source  — loaded by tf-wrapper-lib.sh in listed order
+#   loader  — bootstrap loader (packaged, never sourced by itself)
+#   command — standalone executable (packaged, not sourced)
+#   data    — copied as-is, not sourced
+loader tf-wrapper-lib.sh
+source tf-ui-portable.sh
+source tf-lock-policy.sh
+source tf-exec-portable.sh
+source tf-feature.config.sh
+source tf-conftest-plan.sh
+source tf-wrapper-features.sh
+command install.sh

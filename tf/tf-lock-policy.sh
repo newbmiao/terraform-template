@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Command policy — SSOT for wrapper CLI safety (no stack/menu logic here).
 # Wired through stack dispatch and plan/apply feature routing.
-# Scope: repo-root tf.sh → tf-base.sh (not base/infra/terraform.sh).
+# Loaded by the portable wrapper library; stack adapters call enforce_tf_policy.
 #
 # Rules (TF_POLICY_*=0 disables each):
-#   destroy           blocked unless TF_ALLOW_DESTROY=1; requires -target (default)
+#   destroy           blocked unless TF_ALLOW_DESTROY=1; scoped destroy needs -target when enabled below
+#   -target           allowed on plan and apply; required on destroy (when policy on)
 #   -auto-approve     apply | destroy
 #   -lock=false      apply | destroy | refresh | import | taint | untaint | force-unlock | state rm|mv|push
 #   -replace          plan | apply | … (any cmd) requires at least one -target
@@ -13,7 +14,7 @@
 # Per-policy enable (1 = enforce, default when unset). Disable: export VAR=0
 #   TF_POLICY_BLOCK_DESTROY        block destroy unless TF_ALLOW_DESTROY=1 (default on)
 #   TF_ALLOW_DESTROY               set to 1|yes to run destroy (one shell/session)
-#   TF_POLICY_DESTROY_REQUIRES_TARGET  destroy requires at least one -target (default on)
+#   TF_POLICY_BLOCK_MUTATION_TARGET block destroy without -target (full-stack destroy); apply may use -target
 #   TF_POLICY_BLOCK_AUTO_APPROVE   block -auto-approve on apply|destroy
 #   TF_POLICY_BLOCK_LOCK_FALSE     block -lock=false on state-mutating commands
 #   TF_POLICY_REQUIRE_REPLACE_TARGET require -target when -replace is used
@@ -99,6 +100,25 @@ _tf_command_mutates_state() {
   return 1
 }
 
+guard_state_mutation() {
+  local command=$1
+  shift
+  local help_cmd="${TF_HELP_CMD:-./tf.sh}"
+
+  [ "${command}" = "state" ] || return 0
+  [ $# -gt 0 ] || return 0
+
+  case "$1" in
+    rm | mv | push | pull)
+      if [ "${TF_STATE_CONFIRM:-}" != "yes" ]; then
+        _tf_lock_log "Error: terraform state $1 blocked — set TF_STATE_CONFIRM=yes after explicit approval"
+        _tf_lock_log "  Example: TF_STATE_CONFIRM=yes ${help_cmd} … state $1 …"
+        exit 1
+      fi
+      ;;
+  esac
+}
+
 # enforce_tf_policy <command> [flag ...]
 # Exits 1 when an enabled command policy matches.
 enforce_tf_policy() {
@@ -109,19 +129,20 @@ enforce_tf_policy() {
 		_tf_policy_enabled TF_POLICY_BLOCK_DESTROY &&
 		! _tf_destroy_allowed; then
 		_tf_lock_log "Error: destroy is blocked — set TF_ALLOW_DESTROY=1 after explicit approval."
-		_tf_lock_log "  Example: TF_ALLOW_DESTROY=1 tf b waf destroy -target=…"
+		_tf_lock_log "  Re-run the wrapper with TF_ALLOW_DESTROY=1 after reviewing a full plan."
 		_tf_lock_log "  Disable permanently: TF_POLICY_BLOCK_DESTROY=0"
 		exit 1
 	fi
 
-	if [[ "${command}" == destroy ]] &&
-		_tf_policy_enabled TF_POLICY_DESTROY_REQUIRES_TARGET &&
-		! _tf_flags_has_target "$@"; then
-		_tf_lock_log "Error: destroy requires -target (scoped destroy only)."
-		_tf_lock_log "  Example: TF_ALLOW_DESTROY=1 tf b waf destroy -target='azurerm_cdn_frontdoor_origin.waf[\"key\"]'"
-		_tf_lock_log "  Disable: TF_POLICY_DESTROY_REQUIRES_TARGET=0"
-		exit 1
-	fi
+  if [[ "${command}" == destroy ]] &&
+    _tf_policy_enabled TF_POLICY_BLOCK_MUTATION_TARGET &&
+    ! _tf_flags_has_target "$@"; then
+    _tf_lock_log "Error: destroy requires -target — full-stack destroy is blocked."
+    _tf_lock_log "  Scope: -target='ADDRESS' or module.* after a reviewed plan."
+    _tf_lock_log "  Also set TF_ALLOW_DESTROY=1 when destroy is approved."
+    _tf_lock_log "  Disable scoped-only destroy: TF_POLICY_BLOCK_MUTATION_TARGET=0"
+    exit 1
+  fi
 
 	if [[ "${command}" == apply || "${command}" == destroy ]] &&
     _tf_policy_enabled TF_POLICY_BLOCK_AUTO_APPROVE &&

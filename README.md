@@ -1,25 +1,14 @@
 # terraform-template
 
-Portable **base + infra** Terraform starter (cloud-neutral `terraform_data` scaffold). Sample teams `teama` / `teamb` — rename dirs and run `./tf.sh conf -g` when you fork.
+Starter for **base** (shared) + **infra** (per-team) Terraform with separate state per stack. Sample teams `teama` / `teamb` — rename dirs and run `./tf.sh conf -g` after you fork.
 
-```mermaid
-flowchart LR
-  S["Shared foundation\nbase/"]
-  T["Team workloads\ninfra/"]
-  E["Wrapper + guardrails\ntf.sh · tf/"]
-
-  S -->|"apply first · then hand off\nplatform facts to teams"| T
-  E --> S
-  E --> T
-```
-
-Shared and team layers use **separate state**. Platform context reaches teams through **checked-in config**, not `terraform_remote_state`. Sample `.tf` is placeholder until you wire your cloud; secrets stay in gitignored `.env`.
+Platform facts reach teams through **checked-in config**, not `terraform_remote_state`. Sample `.tf` is placeholder until you wire your cloud; secrets stay in gitignored `.env`.
 
 ```
-base/<scope>/          one state per scope (e.g. platform, permissions)
-infra/<team>/          team .tf + config/<env>/ (*.auto.tfvars, backend.hcl)
-tf.sh                  entrypoint wrapper
-tf/                    wrapper, policies, linters, infracost catalogue
+base/<scope>/     shared stack (e.g. platform, permissions)
+infra/<team>/     team .tf + config/<env>/ (*.auto.tfvars, backend.hcl)
+tf.sh             wrapper entrypoint
+tf/               policies, linters, install helpers
 ```
 
 ## Commands
@@ -28,37 +17,17 @@ tf/                    wrapper, policies, linters, infracost catalogue
 ./tf.sh conf
 ./tf.sh b platform init
 ./tf.sh i teama staging plan -refresh=false
-./tf.sh -i              # menu (fzf)
+./tf.sh b platform -ioj          # JSON outputs
+./tf.sh install
+./tf.sh -i                       # menu (needs fzf)
 ```
 
 | Pattern | Meaning |
 |---------|---------|
-| `b <scope> <cmd>` | shared stack under `base/` |
-| `i <team> <env> <cmd>` | team stack + env tfvars |
+| `b <scope> <cmd>` | `base/` stack |
+| `i <team> <env> <cmd>` | `infra/` stack + env tfvars |
+| `-io` / `-ioj` | output / JSON output |
 
-## Tooling
+Wrapper refreshes backend config, guards mutations, optional saved-plan review, Conftest on `*/policies/*.rego`, and hooks for TFLint/OPA/tfpolicy (pre-commit) and Checkov (pre-push). Tooling lives under `tf/` — run `./tf.sh install` or see **<https://leanpub.com/terraform-on-azure>** for full setup.
 
-```bash
-tfenv install && tflint --init --config=tf/.tflint.hcl
-pre-commit install --hook-type pre-commit --hook-type pre-push
-```
-
-**Pre-push:** Checkov only. **Infracost** is registered but **not** on push — run when you want: `pre-commit run infracost_breakdown --hook-stage manual` (or `./tf/pre-commit-infracost.sh`).
-
-Tooling configs live under `tf/`; optional root `infracost.yml` → `tf/infracost.yml` symlink.
-
-**Deeper setup** (pre-commit, tflint OPA, tfpolicy, checkov, infracost): see the Terraform on Azure book on Leanpub — **<https://leanpub.com/terraform-on-azure>**.
-
-## HashiCorp Terraform Agent Skills
-
-Optional [Agent Skills](https://github.com/hashicorp/agent-skills/tree/main/plugins/terraform/skills) for coding assistants — install the plugin, then enable skills as needed:
-
-| Skill | Use with this repo |
-|-------|-------------------|
-| **terraform-policy** | Author and test `tf/tfpolicy` (`.policy.hcl`, `policytest`) |
-| **terraform-test** | Native `.tftest.hcl` on `base/modules` and `infra/modules` |
-| **refactor-module** | Split stacks, `moved` blocks, safer state shape |
-| **terraform-style-guide** | Consistent HCL layout and naming |
-| **terraform-search-import** | Import and adopt existing resources |
-
-Also in the catalog: **terraform-stacks**, **azure-verified-modules** (Azure), and **provider-*** skills when you work on custom providers — not required for the default scaffold.
+Optional [HashiCorp Terraform Agent Skills](https://github.com/hashicorp/agent-skills/tree/main/plugins/terraform/skills) for assistants (`terraform-policy`, `terraform-test`, `refactor-module`, etc.) — not required for the default scaffold.

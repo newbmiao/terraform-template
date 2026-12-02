@@ -268,70 +268,28 @@ menu_pick_terraform_target() {
   esac
 }
 
-menu_confirm_step() {
-  MENU_TRAIL+=("$1: $2")
-}
-
-menu_show_trail() {
-  if [ "${#MENU_TRAIL[@]}" -eq 0 ]; then
-    return 0
-  fi
-  log "Confirmed:"
-  local line
-  for line in "${MENU_TRAIL[@]}"; do
-    log "  ✓ ${line}"
-  done
-  log
-}
-
 menu_banner() {
   local step=$1
-  clear >/dev/tty 2>/dev/null || true
-  log "tf.sh · template wrapper"
-  log
-  menu_show_trail
-  log "Step: ${step}"
-  log "  ↑/↓ navigate · type to filter · Enter select · Esc cancel"
-  log
+  tf_menu_banner "tf.sh · template wrapper" "${step}"
 }
 
 menu_require_fzf_or_fallback() {
-  if [ -n "${MENU_USE_FZF:-}" ]; then
-    [ "${MENU_USE_FZF}" = "1" ]
-    return $?
-  fi
-  if command -v fzf >/dev/null 2>&1; then
-    MENU_USE_FZF=1
+  local was_cached=${MENU_USE_FZF+x}
+  if tf_menu_fzf_available; then
     return 0
   fi
-  MENU_USE_FZF=0
-  log "Note: fzf not found — numbered menu (brew install fzf)"
+  if [ -z "${was_cached}" ]; then
+    log "Note: fzf not found — numbered menu (brew install fzf)"
+  fi
   return 1
 }
 
 menu_sanitize_choice() {
   local raw=$1
-  raw="$(printf '%s\n' "$raw" | tr -d '\r' | sed $'s/\x1b\\[[0-9;]*[a-zA-Z]//g' | sed '/^$/d' | head -n1)"
+  raw="$(tf_menu_strip_choice_control_sequences "$raw" | head -n1)"
   raw="${raw#"${raw%%[![:space:]]*}"}"
   raw="${raw%"${raw##*[![:space:]]}"}"
   printf '%s' "$raw"
-}
-
-menu_numbered_one() {
-  local -a items=("$@")
-  local i=1 item choice
-  for item in "${items[@]}"; do
-    printf "%3d. %s\n" "$i" "$item" >&2
-    i=$((i + 1))
-  done
-  log
-  printf "❯ " >&2
-  read -r choice </dev/tty || true
-  if [[ ! "${choice}" =~ ^[0-9]+$ ]] || [ "${choice}" -lt 1 ] || [ "${choice}" -gt "${#items[@]}" ]; then
-    log "Cancelled."
-    return 130
-  fi
-  printf '%s\n' "${items[$((choice - 1))]}"
 }
 
 menu_numbered_multi() {
@@ -446,12 +404,12 @@ menu_collect_units() {
 }
 
 menu_array_join() {
-  local out="" item
+  local joined="" item
   for item in "$@"; do
     [ -n "${item}" ] || continue
-    out+="${item} "
+    joined+="${item} "
   done
-  printf '%s' "${out%"${out##*[![:space:]]}"}"
+  printf '%s' "${joined%"${joined##*[![:space:]]}"}"
 }
 
 menu_require_nonempty() {
@@ -486,7 +444,7 @@ interactive_menu_parse_invocation() {
 
   for arg in "$@"; do
     case "${arg}" in
-      -ip|-ia|-iv|-it|-i) ;;
+      -ip|-ia|-iv|-io|-ioj|-it|-i) ;;
       b|base|i|infra)
         if [ -z "${MENU_PRESELECT_LAYER:-}" ]; then
           MENU_PRESELECT_LAYER="$(normalize_layer_arg "${arg}")"
@@ -516,6 +474,7 @@ interactive_menu() {
   set +u
 
   local default_cmd=""
+  local output_json=0
   local arg command layer flags_preset choice scope team environment unit
   local -a scopes=()
   local -a team_tokens=()
@@ -531,12 +490,21 @@ interactive_menu() {
       -ip) default_cmd=plan ;;
       -ia) default_cmd=apply ;;
       -iv) default_cmd=validate ;;
+      -io) default_cmd=output ;;
+      -ioj)
+        default_cmd=output
+        output_json=1
+        ;;
       -it) MENU_PICK_TARGET=1 ;;
-      -i) ;;
+      -i) default_cmd="$(tf_interactive_default_command)" ;;
     esac
   done
   if [ -n "${MENU_PICK_TARGET:-}" ] && [ -z "${default_cmd}" ]; then
-    default_cmd=apply
+    default_cmd=plan
+  fi
+  if [ -n "${MENU_PICK_TARGET:-}" ] && [ "${default_cmd}" != plan ] && [ "${default_cmd}" != apply ]; then
+    log "Error: -it supports plan/apply; destroy requires explicit -target flags"
+    exit 1
   fi
 
   interactive_menu_parse_invocation "$@"
@@ -582,7 +550,11 @@ interactive_menu() {
       done < <(split_csv "$(expand_csv_token scopes "${choice}")")
       menu_require_nonempty scope "${scopes[@]}"
 
-      flags_preset="$(menu_pick_flag_preset "${command}")" || exit $?
+      if [ "${output_json}" -eq 1 ]; then
+        flags_preset="-json"
+      else
+        flags_preset="$(menu_pick_flag_preset "${command}")" || exit $?
+      fi
       menu_confirm_step "flags" "${flags_preset}"
       while IFS= read -r line; do
         [ -n "${line}" ] && flags+=("${line}")
@@ -645,7 +617,11 @@ interactive_menu() {
         fi
       fi
 
-      flags_preset="$(menu_pick_flag_preset "${command}")" || exit $?
+      if [ "${output_json}" -eq 1 ]; then
+        flags_preset="-json"
+      else
+        flags_preset="$(menu_pick_flag_preset "${command}")" || exit $?
+      fi
       menu_confirm_step "flags" "${flags_preset}"
       while IFS= read -r line; do
         [ -n "${line}" ] && flags+=("${line}")

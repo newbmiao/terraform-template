@@ -16,11 +16,33 @@ _tf_wrapper_lib_dir() {
 
 _TF_LIB_ROOT="$(_tf_wrapper_lib_dir)"
 
-# shellcheck source=tf-lock-policy.sh
-source "${_TF_LIB_ROOT}/tf-lock-policy.sh"
-# shellcheck source=tf-feature.config.sh
-source "${_TF_LIB_ROOT}/tf-feature.config.sh"
-# shellcheck source=tf-conftest-plan.sh
-source "${_TF_LIB_ROOT}/tf-conftest-plan.sh"
-# shellcheck source=tf-wrapper-features.sh
-source "${_TF_LIB_ROOT}/tf-wrapper-features.sh"
+_TF_BUNDLE="${_TF_LIB_ROOT}/portable.bundle"
+if [ ! -f "${_TF_BUNDLE}" ]; then
+  echo "Error: portable feature registry not found: ${_TF_BUNDLE}" >&2
+  return 1
+fi
+
+while IFS=' ' read -r role name extra || [ -n "${role:-}" ]; do
+  case "${role:-}" in
+    '' | \#*) continue ;;
+  esac
+  if [ -z "${name:-}" ] || [ -n "${extra:-}" ]; then
+    echo "Error: malformed portable registry row: ${role} ${name:-}" >&2
+    return 1
+  fi
+  case "${role}" in
+    source)
+      if [ ! -f "${_TF_LIB_ROOT}/${name}" ]; then
+        echo "Error: portable module not found: ${_TF_LIB_ROOT}/${name}" >&2
+        return 1
+      fi
+      # shellcheck disable=SC1090
+      source "${_TF_LIB_ROOT}/${name}"
+      ;;
+    loader | command | data) ;;
+    *)
+      echo "Error: unknown portable registry role '${role}'" >&2
+      return 1
+      ;;
+  esac
+done <"${_TF_BUNDLE}"

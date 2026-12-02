@@ -1,28 +1,12 @@
 #!/usr/bin/env bash
-# Wrapper features — plan/apply flags, menu presets, save-plan (sourced after tf-feature.config.sh + tf-lock-policy.sh).
-# Requires: log(); optional print_terraform_cmd() (fallback defined below).
+# Plan/apply flags, menu presets, and saved-plan review.
+# Requires: log(), policy, feature config, and Conftest helpers loaded by tf-wrapper-lib.sh.
 # Globals: PREPARED_FLAGS, TF_PLAN_OUTPUT
 
 : "${TF_FEATURE_PLAN_DIR:?source tf-feature.config.sh first}"
 
 PREPARED_FLAGS=()
 TF_PLAN_OUTPUT=""
-
-if ! declare -F _tf_conftest_maybe_run >/dev/null 2>&1; then
-	_tf_conftest_maybe_run() {
-		return 0
-	}
-fi
-if ! declare -F _tf_conftest_maybe_cleanup >/dev/null 2>&1; then
-	_tf_conftest_maybe_cleanup() {
-		return 0
-	}
-fi
-if ! declare -F _tf_conftest_apply_if_gated >/dev/null 2>&1; then
-	_tf_conftest_apply_if_gated() {
-		return 2
-	}
-fi
 
 tf_wrapper_repo_root() {
   if [ -n "${TF_WRAPPER_REPO_ROOT:-}" ]; then
@@ -42,10 +26,6 @@ tf_wrapper_repo_root() {
 }
 
 tf_feature_print_cmd() {
-  if declare -F print_terraform_cmd >/dev/null 2>&1; then
-    print_terraform_cmd "$@"
-    return 0
-  fi
   local chdir=$1
   shift
   local -a args=("$@")
@@ -70,11 +50,7 @@ menu_flags_from_preset() {
       printf '%s\n' -refresh=false
       printf '%s\n' -parallelism=1
       ;;
-    "-refresh=false --save-plan (review before apply)")
-      printf '%s\n' -refresh=false
-      printf '%s\n' --save-plan
-      ;;
-    "-refresh=false --save-plan (review then apply)")
+    "-refresh=false --save-plan (review before apply)" | "-refresh=false --save-plan (review then apply)")
       printf '%s\n' -refresh=false
       printf '%s\n' --save-plan
       ;;
@@ -235,11 +211,11 @@ run_plan_detailed_exitcode() {
   set -e
   if [ "${ec}" -eq 0 ] || [ "${ec}" -eq 2 ]; then
     if [ -n "${TF_PLAN_OUTPUT:-}" ]; then
-      if ! _tf_conftest_maybe_run "${chdir}" "${TF_PLAN_OUTPUT}"; then
+      if ! tf_conftest_run_plan "${chdir}" "${TF_PLAN_OUTPUT}"; then
         ec=1
       fi
     fi
-    _tf_conftest_maybe_cleanup
+    tf_conftest_cleanup_tmp
   fi
   if flags_has_refresh_only "${args[@]}"; then
     case "${ec}" in
@@ -259,6 +235,13 @@ run_plan_detailed_exitcode() {
   return "${ec}"
 }
 
+tf_plan_report_has_changes() {
+  local report_path=$1
+  log "Changed resources:"
+  rg -e '^  # |^Plan:|^No changes' "${report_path}" >&2 || true
+  ! rg -q -e '^No changes' "${report_path}"
+}
+
 run_plan_with_summary() {
   local chdir=$1
   shift
@@ -274,7 +257,7 @@ run_plan_with_summary() {
     if ! terraform -chdir="${chdir}" "${args[@]}"; then
       return 1
     fi
-    _tf_conftest_maybe_cleanup
+    tf_conftest_cleanup_tmp
     return 0
   fi
 
@@ -285,22 +268,20 @@ run_plan_with_summary() {
   log "Full plan report: ${report_path}"
   if ! terraform -chdir="${chdir}" "${args[@]}" ${tail[@]+"${tail[@]}"} >"${report_path}" 2>&1; then
     cat "${report_path}" >&2
-    _tf_conftest_maybe_cleanup
+    tf_conftest_cleanup_tmp
     return 1
   fi
   log "Saved plan file: ${TF_PLAN_OUTPUT}"
-  log "Changed resources:"
-  rg -e '^  # |^Plan:|^No changes' "${report_path}" >&2 || true
-  if rg -q -e '^No changes' "${report_path}"; then
+  if ! tf_plan_report_has_changes "${report_path}"; then
     log "No changes; skipping conftest."
-    _tf_conftest_maybe_cleanup
+    tf_conftest_cleanup_tmp
     return 0
   fi
-  if ! _tf_conftest_maybe_run "${chdir}" "${TF_PLAN_OUTPUT}"; then
-    _tf_conftest_maybe_cleanup
+  if ! tf_conftest_run_plan "${chdir}" "${TF_PLAN_OUTPUT}"; then
+    tf_conftest_cleanup_tmp
     return 1
   fi
-  _tf_conftest_maybe_cleanup
+  tf_conftest_cleanup_tmp
 }
 
 run_apply_with_review() {
@@ -328,13 +309,11 @@ run_apply_with_review() {
     return 1
   fi
   log "Saved plan file: ${TF_PLAN_OUTPUT}"
-  log "Changed resources:"
-  rg -e '^  # |^Plan:|^No changes' "${report_path}" >&2 || true
-  if rg -q -e '^No changes' "${report_path}"; then
+  if ! tf_plan_report_has_changes "${report_path}"; then
     log "No changes; skipping conftest and apply."
     return 0
   fi
-  if ! _tf_conftest_maybe_run "${chdir}" "${TF_PLAN_OUTPUT}"; then
+  if ! tf_conftest_run_plan "${chdir}" "${TF_PLAN_OUTPUT}"; then
     return 1
   fi
   printf 'Apply this saved plan? [y/N] ' >&2

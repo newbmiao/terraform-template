@@ -50,20 +50,12 @@ if [ -f "${TF_DIR}/terraform.config.auto.sh" ]; then
   source "${TF_DIR}/terraform.config.auto.sh"
 fi
 
-# shellcheck source=tf/tf-lock-policy.sh
-source "${TF_DIR}/tf-lock-policy.sh"
-# shellcheck source=tf/tf-feature.config.sh
-source "${TF_DIR}/tf-feature.config.sh"
-if [ -f "${TF_DIR}/tf-conftest-plan.sh" ]; then
-  # shellcheck source=tf/tf-conftest-plan.sh
-  source "${TF_DIR}/tf-conftest-plan.sh"
-fi
+# shellcheck source=tf/tf-wrapper-lib.sh
+source "${TF_DIR}/tf-wrapper-lib.sh"
 # shellcheck source=tf/terraform-lib.sh
 source "${TF_DIR}/terraform-lib.sh"
 # shellcheck source=tf/terraform-menu.sh
 source "${TF_DIR}/terraform-menu.sh"
-# shellcheck source=tf/tf-wrapper-features.sh
-source "${TF_DIR}/tf-wrapper-features.sh"
 
 wrapper_refresh_catalog
 wrapper_ensure_config_bootstrap
@@ -92,7 +84,7 @@ if [ $# -eq 0 ]; then
 fi
 
 case "$1" in
-  -i|-ip|-ia|-iv|-it)
+  -i|-ip|-ia|-iv|-io|-ioj|-it)
     interactive_menu "$@"
     exit $?
     ;;
@@ -104,14 +96,14 @@ shift
 BATCH_FAIL=0
 case "${LAYER}" in
   base)
-    if [ $# -eq 0 ] || ! batch_args_have_command "$@"; then
+    if [ $# -eq 0 ] || is_meta_token "${1:-}" || ! batch_args_have_command "$@"; then
       interactive_menu -i base ${1+"$@"}
       exit $?
     fi
     run_base_batch "$@" || BATCH_FAIL=$?
     ;;
   infra)
-    if [ $# -lt 2 ] || ! batch_args_have_command "$@"; then
+    if [ $# -lt 2 ] || is_meta_token "${1:-}" || is_meta_token "${2:-}" || ! batch_args_have_command "$@"; then
       interactive_menu -i infra ${1+"$@"}
       exit $?
     fi

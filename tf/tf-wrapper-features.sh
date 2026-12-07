@@ -85,7 +85,7 @@ menu_pick_flag_preset() {
           choices+=("-refresh=false -lock=false")
         fi
       done
-      menu_fzf_one "flags (then run)" "${choices[@]}"
+      menu_fzf_one "flags (then run with -input=false by default)" "${choices[@]}"
       ;;
     apply | destroy | refresh)
       menu_fzf_one "flags (then run)" "${TF_FEATURE_MENU_APPLY_DESTROY_REFRESH[@]}"
@@ -167,6 +167,11 @@ prepare_plan_flags() {
           exit 1
         fi
         plan_path="${arg#--save-plan=}"
+        case "${plan_path}" in
+          "") log "Error: --save-plan requires a nonempty path after ="; exit 1 ;;
+          /*) ;;
+          *) plan_path="${PWD}/${plan_path}" ;;
+        esac
         ;;
       *)
         args+=("${arg}")
@@ -176,6 +181,7 @@ prepare_plan_flags() {
 
     mkdir -p "$(dirname "${plan_path}")"
     chmod 700 "$(dirname "${plan_path}")"
+    rm -f "${plan_path%.tfplan}.review.html"
     : >"${plan_path}"
     chmod 600 "${plan_path}"
     TF_PLAN_OUTPUT="${plan_path}"
@@ -211,6 +217,7 @@ run_plan_detailed_exitcode() {
   set -e
   if [ "${ec}" -eq 0 ] || [ "${ec}" -eq 2 ]; then
     if [ -n "${TF_PLAN_OUTPUT:-}" ]; then
+      tf_review_saved_plan "${chdir}" "${TF_PLAN_OUTPUT}"
       if ! tf_conftest_run_plan "${chdir}" "${TF_PLAN_OUTPUT}"; then
         ec=1
       fi
@@ -240,6 +247,32 @@ tf_plan_report_has_changes() {
   log "Changed resources:"
   rg -e '^  # |^Plan:|^No changes' "${report_path}" >&2 || true
   ! rg -q -e '^No changes' "${report_path}"
+}
+
+# Run after Terraform successfully writes a plan file.
+tf_review_saved_plan() {
+  local chdir=$1 plan=$2
+  [ -f "${plan}" ] && [ -s "${plan}" ] || return 0
+
+  local output="${plan%.tfplan}.review.html"
+  if [ "${3:-}" = temporary ] || [ "${plan}" = "${TF_CONFTEST_TMP_PLAN:-}" ]; then
+    local plan_name="${plan##*/}"
+    output="$(tf_wrapper_repo_root)/${TF_FEATURE_PLAN_DIR}/${chdir##*/}-${plan_name%.tfplan}.review.html"
+  fi
+
+  local rendered
+  if mkdir -p "$(dirname "${output}")" && rendered="$(set -o pipefail
+      terraform -chdir="${chdir}" show -json "${plan}" |
+        python3 "${_TF_LIB_ROOT}/plan-review/render.py" --skip-empty -o "${output}")"; then
+    if [ -n "${rendered}" ]; then
+      log "Plan review: ${rendered}"
+    else
+      log "Plan review skipped: no changes."
+    fi
+  else
+    rm -f "${output}" || true
+    log "Warning: HTML review generation failed for this plan."
+  fi
 }
 
 run_plan_with_summary() {
@@ -272,6 +305,7 @@ run_plan_with_summary() {
     return 1
   fi
   log "Saved plan file: ${TF_PLAN_OUTPUT}"
+  tf_review_saved_plan "${chdir}" "${TF_PLAN_OUTPUT}"
   if ! tf_plan_report_has_changes "${report_path}"; then
     log "No changes; skipping conftest."
     tf_conftest_cleanup_tmp
@@ -288,17 +322,17 @@ run_apply_with_review() {
   local chdir=$1
   shift
   local -a extra=("$@")
-  local -a plan_args=(plan -compact-warnings)
+  local -a plan_args=(plan -input=false -compact-warnings)
   local report_path="${TF_PLAN_OUTPUT%.tfplan}.txt"
   local answer
 
-  wrapper_plan_tail_flags "${extra[@]}"
+  wrapper_plan_tail_flags ${extra[@]+"${extra[@]}"}
   if [ ${#WRAPPER_PLAN_TAIL[@]} -gt 0 ]; then
     plan_args+=("${WRAPPER_PLAN_TAIL[@]}")
   elif [ -n "${TF_PLAN_OUTPUT:-}" ]; then
     plan_args+=("-out=${TF_PLAN_OUTPUT}" -no-color)
   fi
-  plan_args+=("${extra[@]}")
+  plan_args+=(${extra[@]+"${extra[@]}"})
 
   : >"${report_path}"
   chmod 600 "${report_path}"
@@ -309,6 +343,7 @@ run_apply_with_review() {
     return 1
   fi
   log "Saved plan file: ${TF_PLAN_OUTPUT}"
+  tf_review_saved_plan "${chdir}" "${TF_PLAN_OUTPUT}"
   if ! tf_plan_report_has_changes "${report_path}"; then
     log "No changes; skipping conftest and apply."
     return 0
@@ -388,9 +423,9 @@ wrapper_feature_run_plan_apply() {
   case "${command}" in
     plan)
       if flags_has_detailed_exitcode ${extra[@]+"${extra[@]}"}; then
-        run_plan_detailed_exitcode "${chdir}" plan ${compact[@]+"${compact[@]}"} ${extra[@]+"${extra[@]}"}
+        run_plan_detailed_exitcode "${chdir}" plan -input=false ${compact[@]+"${compact[@]}"} ${extra[@]+"${extra[@]}"}
       else
-        run_plan_with_summary "${chdir}" plan ${compact[@]+"${compact[@]}"} ${extra[@]+"${extra[@]}"}
+        run_plan_with_summary "${chdir}" plan -input=false ${compact[@]+"${compact[@]}"} ${extra[@]+"${extra[@]}"}
       fi
       ;;
     apply)

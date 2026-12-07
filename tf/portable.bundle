@@ -12,3 +12,5 @@ source tf-feature.config.sh
 source tf-conftest-plan.sh
 source tf-wrapper-features.sh
 command install.sh
+data plan-review/render.py
+data plan-review/index.html

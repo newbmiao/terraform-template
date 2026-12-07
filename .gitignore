@@ -31,3 +31,4 @@ credentials*.json
 .vscode/
 
 tmp/
+__pycache__/

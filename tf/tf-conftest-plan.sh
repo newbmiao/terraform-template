@@ -174,18 +174,20 @@ tf_conftest_apply_gated() {
 	chmod 600 "${tmp_plan}"
 
 	if declare -F tf_feature_print_cmd >/dev/null 2>&1; then
-		tf_feature_print_cmd "${chdir}" plan ${compact[@]+"${compact[@]}"} -out="${tmp_plan}" -no-color ${extra[@]+"${extra[@]}"}
+		tf_feature_print_cmd "${chdir}" plan -input=false ${compact[@]+"${compact[@]}"} -out="${tmp_plan}" -no-color ${extra[@]+"${extra[@]}"}
 	else
-		log "> terraform -chdir=${chdir} plan … -out=${tmp_plan}"
+		log "> terraform -chdir=${chdir} plan -input=false … -out=${tmp_plan}"
 	fi
 	set +e
-	terraform -chdir="${chdir}" plan ${compact[@]+"${compact[@]}"} -out="${tmp_plan}" -no-color ${extra[@]+"${extra[@]}"} >&2
+	terraform -chdir="${chdir}" plan -input=false ${compact[@]+"${compact[@]}"} -out="${tmp_plan}" -no-color ${extra[@]+"${extra[@]}"} >&2
 	ec=$?
 	set -e
 	if [ "${ec}" -ne 0 ] && [ "${ec}" -ne 2 ]; then
 		rm -f "${tmp_plan}"
 		return "${ec}"
 	fi
+
+	tf_review_saved_plan "${chdir}" "${tmp_plan}" temporary
 
 	if ! tf_conftest_plan_has_changes "${chdir}" "${tmp_plan}"; then
 		log "No plan changes; skipping conftest and apply"

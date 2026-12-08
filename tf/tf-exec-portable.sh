@@ -24,7 +24,7 @@ tf_exec_invoke() {
 tf_guard_terraform_command() {
   local command=$1
   shift
-  enforce_tf_policy "${command}" "$@"
+  enforce_tf_policy "${command}" "$@" || return $?
   guard_state_mutation "${command}" "$@"
 }
 
@@ -98,13 +98,13 @@ tf_exec_run_prepared_unit() {
 
   if [ "${command}" = "init" ]; then
     if [ "${guard_timing}" = "before" ]; then
-      tf_exec_guard_prepared_command "${command}"
+      tf_exec_guard_prepared_command "${command}" || return $?
     fi
     if [ -n "${TF_EXEC_BEFORE_ORDINARY_FN:-}" ]; then
-      "${TF_EXEC_BEFORE_ORDINARY_FN}" "${command}" "${command_args[@]}"
+      "${TF_EXEC_BEFORE_ORDINARY_FN}" "${command}" ${command_args[@]+"${command_args[@]}"} || return $?
     fi
     if [ "${guard_timing}" = "after-init" ]; then
-      tf_exec_guard_prepared_command "${command}"
+      tf_exec_guard_prepared_command "${command}" || return $?
     fi
     ordinary_args=(init)
     if [ "${TF_EXEC_EXPLICIT_INIT_INPUT_FALSE:-0}" -eq 1 ]; then
@@ -115,8 +115,8 @@ tf_exec_run_prepared_unit() {
       && { [ "${TF_EXEC_BACKEND_IF_EXISTS:-0}" -eq 0 ] || [ -f "${backend_config}" ]; }; then
       ordinary_args+=(-backend-config="${backend_config}")
     fi
-    ordinary_args+=("${command_args[@]}")
-    tf_exec_invoke "${work_dir}" "${print_commands}" "${ordinary_args[@]}"
+    ordinary_args+=(${command_args[@]+"${command_args[@]}"})
+    tf_exec_invoke "${work_dir}" "${print_commands}" ${ordinary_args[@]+"${ordinary_args[@]}"}
     return
   fi
 
@@ -134,30 +134,31 @@ tf_exec_run_prepared_unit() {
   esac
 
   if [ "${guard_timing}" = "before" ]; then
-    tf_exec_guard_prepared_command "${command}"
+    tf_exec_guard_prepared_command "${command}" || return $?
   fi
-  tf_exec_run_auto_init "${work_dir}" "${backend_config}" "${init_mode}" "${init_print}"
+  # Batch callers may invoke this function in a conditional or with errexit off.
+  tf_exec_run_auto_init "${work_dir}" "${backend_config}" "${init_mode}" "${init_print}" || return $?
   if [ "${guard_timing}" = "after-init" ]; then
-    tf_exec_guard_prepared_command "${command}"
+    tf_exec_guard_prepared_command "${command}" || return $?
   fi
 
   case "${command}" in
     plan|apply)
-      wrapper_feature_run_plan_apply "${work_dir}" "${command}" "${command_args[@]}"
+      wrapper_feature_run_plan_apply "${work_dir}" "${command}" ${command_args[@]+"${command_args[@]}"}
       ;;
     *)
       if [ -n "${TF_EXEC_BEFORE_ORDINARY_FN:-}" ]; then
-        "${TF_EXEC_BEFORE_ORDINARY_FN}" "${command}" "${command_args[@]}"
+        "${TF_EXEC_BEFORE_ORDINARY_FN}" "${command}" ${command_args[@]+"${command_args[@]}"} || return $?
       fi
-      ordinary_args=("${command_args[@]}")
+      ordinary_args=(${command_args[@]+"${command_args[@]}"})
       case "${command}" in
         destroy|refresh)
           if [ "${TF_EXEC_MUTATION_COMPACT:-0}" -eq 1 ]; then
-            ordinary_args=(-compact-warnings "${ordinary_args[@]}")
+            ordinary_args=(-compact-warnings ${ordinary_args[@]+"${ordinary_args[@]}"})
           fi
           ;;
       esac
-      tf_exec_invoke "${work_dir}" "${print_commands}" "${command}" "${ordinary_args[@]}"
+      tf_exec_invoke "${work_dir}" "${print_commands}" "${command}" ${ordinary_args[@]+"${ordinary_args[@]}"}
       ;;
   esac
 }

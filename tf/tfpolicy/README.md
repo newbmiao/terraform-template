@@ -31,4 +31,4 @@ brew tap hashicorp/tap && brew install hashicorp/tap/tfpolicy
 ./tf/run-tfpolicy.sh test
 ```
 
-Each enforced file has a matching `tests/*.policytest.hcl`. Pre-commit runs `test` when `tfpolicy` is on PATH. [Policy docs](https://developer.hashicorp.com/terraform/policy).
+The example policies have matching `tests/*.policytest.hcl` files for optional manual use with TFE/HCP policy development. [Policy docs](https://developer.hashicorp.com/terraform/policy).

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Interactive -i / -ip / -ia / -iv / -it (fzf step-by-step; numbered fallback without fzf).
-# Sourced after tf/terraform-lib.sh from ../tf.sh.
+# Sourced after tf/terraform-lib.sh from customize/router.sh.
 
 MENU_TRAIL=()
 MENU_PICKED_TARGET_FLAG=
@@ -187,17 +187,11 @@ menu_list_workdir_target_addresses() {
     addrs+=("${addr}${stack_tag}")
   done < <(
   (
-    if [ -f "${ROOT}/${TF_WRAPPER_INFRA_DIR}/.env" ]; then
-      set -a
-      # shellcheck source=/dev/null
-      source "${ROOT}/${TF_WRAPPER_INFRA_DIR}/.env"
-      set +a
-    fi
-    if [ -n "${CONFIG_DIR:-}" ] && [ -f "${CONFIG_DIR}/.env" ]; then
-      set -a
-      # shellcheck source=/dev/null
-      source "${CONFIG_DIR}/.env"
-      set +a
+    if [ -n "${CONFIG_DIR:-}" ]; then
+      load_tf_var_env "${ROOT}/${TF_WRAPPER_INFRA_DIR}/.env"
+      load_tf_var_env "${CONFIG_DIR}/.env"
+    else
+      load_tf_var_env "${ROOT}/${TF_WRAPPER_BASE_DIR}/.env"
     fi
     if [ -n "${BACKEND_CONFIG:-}" ] && [ -f "${BACKEND_CONFIG}" ]; then
       terraform_init_backend "${WORK_DIR}" "${BACKEND_CONFIG}" 1 \
@@ -424,7 +418,8 @@ menu_require_nonempty() {
 menu_assign_infra_preselect_csv() {
   local a=$1
   local b=$2
-  if is_infra_env_token "${a}"; then
+  if is_infra_env_token "${a}" &&
+    { [ "${a}" != all ] || ! is_infra_env_token "${b}"; }; then
     MENU_PRESELECT_ENVS="${a}"
     MENU_PRESELECT_TEAMS="${b}"
   else
@@ -503,7 +498,7 @@ interactive_menu() {
     default_cmd=plan
   fi
   if [ -n "${MENU_PICK_TARGET:-}" ] && [ "${default_cmd}" != plan ] && [ "${default_cmd}" != apply ]; then
-    log "Error: -it supports plan/apply; destroy requires explicit -target flags"
+    log "Error: -it supports plan and apply"
     exit 1
   fi
 

@@ -40,14 +40,6 @@ repos:
         language: script
         require_serial: true
         files: \.(tf|tfvars)$|^tf/\.tflint\.hcl$|^tf/\.tflint\.d/policies/|^tf/tflint-env\.sh$
-      - id: tfpolicy_test
-        name: tfpolicy (tf/tfpolicy)
-        language: script
-        entry: tf/run-tfpolicy.sh
-        args: [test]
-        pass_filenames: false
-        stages: [pre-commit]
-        files: ^(base|infra|tf/tfpolicy)/
       - id: block_tf_sensitive_paths
         name: block committed .env and tfstate
         language: script

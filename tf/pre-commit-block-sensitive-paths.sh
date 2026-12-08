@@ -4,7 +4,7 @@ set -euo pipefail
 
 blocked=0
 while IFS= read -r -d '' path; do
-  case "${path}" in
+  case "${path##*/}" in
     *.env | *.env.*)
       case "${path}" in
         *.env.example) ;;
@@ -18,11 +18,11 @@ while IFS= read -r -d '' path; do
       echo "blocked: ${path} (terraform state)" >&2
       blocked=1
       ;;
-    *.tfplan | *.plan)
+    *.tfplan | *.plan | *.review.html)
       echo "blocked: ${path} (terraform plan)" >&2
       blocked=1
       ;;
-    *.key | *.pem | *.p12 | *.pfx | credentials*.json)
+    *.key | *.pem | *.p12 | *.pfx | *.tfvars.local | credentials*.json)
       echo "blocked: ${path} (credential or private key file)" >&2
       blocked=1
       ;;

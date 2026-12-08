@@ -14,6 +14,9 @@
     .plan-name, #progress { color: #4a5568; margin: 0; overflow-wrap: anywhere; }
     .filters, .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .filters { margin: 14px 0 8px; }
+    .view-switch { display: inline-flex; gap: 2px; padding: 2px; background: #e9edf4; border-radius: 8px; }
+    .view-switch button { padding: 4px 11px; border-color: transparent; }
+    .view-switch button:not([aria-pressed="true"]) { background: transparent; }
     .tools { margin-bottom: 16px; gap: 12px; }
     button, input[type="search"] {
       color: inherit; font: inherit; padding: 7px 13px; border: 1px solid #bac4d2;
@@ -30,7 +33,7 @@
     summary { cursor: pointer; overflow-wrap: anywhere; }
     .resource-summary {
       display: grid; grid-template-columns: 12px minmax(120px, .55fr) minmax(0, 1.45fr) auto auto;
-      gap: 10px; align-items: center; padding: 7px 12px;
+      gap: 2px 10px; align-items: center; padding: 7px 12px;
     }
     .resource-summary::before { content: "›"; font-size: 1.15rem; line-height: 1; color: #5f6b80; }
     .resource[open] > .resource-summary::before { transform: rotate(90deg); }
@@ -52,10 +55,25 @@
     .dependency-kind { margin-left: 8px; font-weight: 400; color: #4a5568; font-size: .87rem; }
     .dependency-children { margin: 0 12px 11px 19px; padding-left: 12px; border-left: 2px solid #a7b6cc; }
     .dependency-children .resource:last-child { margin-bottom: 0; }
+    .traffic-path { background: #eef4fc; border-color: #b5c9e4; }
+    .traffic-path > summary { font-size: 1.05rem; }
+    .traffic-path .dependency-children { border-color: #91add3; }
+    .traffic-path .resource-summary { grid-template-columns: 12px minmax(105px, .35fr) minmax(0, 1.65fr) auto auto; }
+    .other-changes { margin: 20px 0 8px; font-size: 1rem; }
+    .other-resources:not(:has(.resource:not([hidden]))) { display: none; }
     .diff { border-top: 1px solid #d5dce7; padding: 0 0 8px; }
-    .diff-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 9px 14px; }
-    .address { flex: 1 1 300px; color: #4a5568; font-size: .8rem; overflow-wrap: anywhere; }
+    .diff-toolbar { display: flex; justify-content: space-between; align-items: center; padding: 9px 14px; }
+    .field-count, .route-preview { color: #4a5568; font-size: .82rem; }
+    .route-preview { grid-column: 2 / -1; }
+    .resource[open] > summary .route-preview { display: none; }
+    .address { grid-column: 2 / -1; min-width: 0; color: #4a5568; font-size: .8rem; overflow-wrap: anywhere; user-select: text; }
     .diff p { margin: 0 14px 10px; }
+    .exclusion-preview { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; font-size: .85rem; }
+    .exclusion-preview caption { padding: 8px 14px; text-align: left; font-weight: 650; }
+    .exclusion-preview th, .exclusion-preview td { padding: 7px 14px; border-top: 1px solid #e4e8ef; overflow-wrap: anywhere; }
+    .exclusion-preview th { color: #4a5568; background: #f3f5f8; }
+    .exclusion-preview td { vertical-align: top; background: #f2faf5; }
+    .exclusion-preview td span { display: block; color: #4a5568; }
     .field { display: grid; grid-template-columns: minmax(145px, 27%) minmax(0, 1fr); border-top: 1px solid #e4e8ef; }
     .field-name { grid-row: span 2; padding: 6px 14px; font-size: .85rem; font-weight: 600; overflow-wrap: anywhere; }
     .field-context { display: block; font-size: .73rem; font-weight: 400; color: #4a5568; }
@@ -66,20 +84,48 @@
     .value { padding: 5px 10px; min-width: 0; font-size: .85rem; overflow-wrap: anywhere; }
     .value code { white-space: pre-wrap; }
     .full-id { display: block; margin-top: 4px; }
-    .computed > summary { padding: 9px 14px; font-size: .88rem; color: #4a5568; border-top: 1px solid #e4e8ef; }
+    .review-fields > summary { padding: 6px 14px; font-size: .82rem; color: #31558d; border-top: 1px solid #e4e8ef; }
+    .field > .review-fields { grid-column: 2; min-width: 0; }
+    .json-diff { min-width: 0; grid-column: 2 / -1; overflow-wrap: anywhere; }
+    .json-path > code { display: block; padding: 4px 8px; background: #f0f3f7; font-size: .8rem; }
+    .json-line { display: block; white-space: pre-wrap; padding: 1px 8px; font: .8rem/1.45 monospace; }
+    .json-line.added { background: #eaf7ee; }
+    .json-line.removed { background: #fcecee; }
+    .field > .review-fields > summary { border-top: 0; }
+    .field > .review-fields .value { max-height: 20rem; overflow: auto; }
+    [data-view="compact"] .detailed-only, [data-view="detailed"] .compact-only { display: none; }
+    [data-view="compact"] .diff-toolbar { padding-block: 6px; }
+    [data-view="compact"] .review { padding: 4px 10px; font-size: .82rem; }
+    [data-view="compact"] .field-name { padding-block: 4px; font-size: .82rem; }
+    [data-view="compact"] .value { padding-block: 4px; }
+    [data-view="compact"] .marker { padding-block: 4px; border-right: 0; font-weight: 650; }
+    .record-title { padding: 5px 14px; background: #e8f4ed; color: #185a39; font-size: .85rem; font-weight: 600; }
+    [data-view="compact"] :is(.resource[data-action="Add"], .new-record) .field > .line.added { display: block; background: transparent; color: inherit; }
+    [data-view="compact"] :is(.resource[data-action="Add"], .new-record) .field > .line.added > .marker { display: none; }
+    [data-view="compact"] .line.added { background: #f2faf5; }
+    [data-view="compact"] .line.removed { background: #fdf3f4; }
+    @media (min-width: 760px) {
+      [data-view="compact"] .comparison {
+        grid-template-columns: minmax(145px, 27%) minmax(0, 1fr) minmax(0, 1fr);
+      }
+      [data-view="compact"] .comparison > .field-name { grid-row: 1; }
+      [data-view="compact"] .comparison > .removed { grid-row: 1; }
+      [data-view="compact"] .comparison > .added { grid-column: 3; grid-row: 1; border-left: 1px solid #e4e8ef; }
+    }
     @media (max-width: 620px) {
       main { padding: 20px 12px; }
-      .resource-summary { grid-template-columns: 10px minmax(0, 1fr) auto; column-gap: 8px; row-gap: 0; }
+      .resource-summary, .traffic-path .resource-summary { grid-template-columns: 10px minmax(0, 1fr) auto; column-gap: 8px; }
       .resource-kind { grid-area: 2 / 2; }
       .reviewed-label { grid-area: 2 / 3; }
+      .exclusion-preview th, .exclusion-preview td { padding-inline: 8px; }
       .field { grid-template-columns: minmax(0, 1fr); }
-      .field-name, .line { grid-column: 1; grid-row: auto; }
+      .field-name, .line, .field > .review-fields, .field > .json-diff { grid-column: 1; grid-row: auto; }
     }
     .notice { padding: 8px 12px; background: #fff0d3; border-radius: 7px; }
   </style>
 </head>
 <body>
-<main>
+<main data-view="compact">
   <header>
     <h1>Terraform plan review</h1>
     <p class="plan-name">$name</p>
@@ -90,6 +136,10 @@
     $filters
   </nav>
   <div class="tools">
+    <div class="view-switch" role="group" aria-label="Review view">
+      <button type="button" data-view-mode="compact" aria-pressed="true">Compact</button>
+      <button type="button" data-view-mode="detailed" aria-pressed="false">Detailed</button>
+    </div>
     <input id="search" type="search" aria-label="Find resource" placeholder="Find resource">
     <label><input id="unreviewed" type="checkbox"> Unreviewed only</label>
     <p id="progress" role="status"></p>
@@ -101,30 +151,50 @@
   const cards = Array.from(document.querySelectorAll(".resource"));
   const groups = Array.from(document.querySelectorAll(".dependency"));
   const filters = Array.from(document.querySelectorAll(".filters button"));
+  const viewButtons = Array.from(document.querySelectorAll("[data-view-mode]"));
+  const main = document.querySelector("main");
+  const fieldDisclosures = Array.from(document.querySelectorAll(".review-fields"));
   const search = document.querySelector("#search");
   const unreviewed = document.querySelector("#unreviewed");
   const progress = document.querySelector("#progress");
   const empty = document.querySelector("#empty");
-  const storageKey = "tf-plan-review:$report_id";
+  const reportKey = "tf-plan-review:$report_id";
+  const storageKey = reportKey + ":reviewed-by-resource";
+  const viewKey = reportKey + ":view";
   let action = "";
   let reviewed = new Set();
+  let view = "compact";
   try {
-    reviewed = new Set(JSON.parse(localStorage.getItem(storageKey) || "[]"));
+    const saved = new Set(JSON.parse(localStorage.getItem(storageKey) || "[]"));
+    reviewed = new Set(cards.map(card => card.dataset.reviewKey).filter(key => saved.has(key)));
+    if (localStorage.getItem(viewKey) === "detailed") view = "detailed";
   } catch {
     // The report supports review even when the browser blocks file storage.
+  }
+
+  function setView(mode) {
+    if (mode !== main.dataset.view) {
+      fieldDisclosures.forEach(section => {
+        if (mode === "detailed") section.dataset.compactOpen = String(section.open);
+        section.open = mode === "detailed" || section.dataset.compactOpen === "true";
+      });
+    }
+    main.dataset.view = mode;
+    viewButtons.forEach(button => {
+      button.setAttribute("aria-pressed", String(button.dataset.viewMode === mode));
+    });
   }
 
   function refresh() {
     const query = search.value.trim().toLowerCase();
     let visibleCount = 0;
-    cards.forEach((card, index) => {
-      const done = reviewed.has(index);
+    cards.forEach(card => {
+      const done = reviewed.has(card.dataset.reviewKey);
       const group = card.closest(".dependency");
-      const searchable = card.querySelector(".address").textContent + " "
-        + card.querySelector(".resource-summary").textContent + " "
+      const searchable = card.querySelector(".resource-summary").textContent + " "
         + (group?.querySelector(":scope > summary").textContent || "");
       const matchesSearch = searchable.toLowerCase().includes(query);
-      card.hidden = Boolean(action && card.dataset.action !== action) || !matchesSearch || (unreviewed.checked && done);
+      card.hidden = Boolean(action && card.dataset.filter !== action) || !matchesSearch || (unreviewed.checked && done);
       card.querySelector(".reviewed-label").hidden = !done;
       card.querySelector(".review").textContent = done ? "Mark unreviewed" : "Mark reviewed";
       if (!card.hidden) visibleCount += 1;
@@ -142,13 +212,23 @@
     filters.forEach(item => item.setAttribute("aria-pressed", String(item === button)));
     refresh();
   }));
+  setView(view);
+  viewButtons.forEach(button => button.addEventListener("click", () => {
+    setView(button.dataset.viewMode);
+    try {
+      localStorage.setItem(viewKey, button.dataset.viewMode);
+    } catch {
+      // The view still switches when the browser blocks file storage.
+    }
+  }));
   search.addEventListener("input", refresh);
   unreviewed.addEventListener("change", refresh);
-  cards.forEach((card, index) => card.querySelector(".review").addEventListener("click", () => {
-    if (reviewed.has(index)) {
-      reviewed.delete(index);
+  cards.forEach(card => card.querySelector(".review").addEventListener("click", () => {
+    const key = card.dataset.reviewKey;
+    if (reviewed.has(key)) {
+      reviewed.delete(key);
     } else {
-      reviewed.add(index);
+      reviewed.add(key);
       card.open = false;
     }
     try {

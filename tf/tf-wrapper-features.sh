@@ -429,16 +429,11 @@ wrapper_feature_run_plan_apply() {
       fi
       ;;
     apply)
-      local gated_ec=2
       if [ -n "${TF_PLAN_OUTPUT}" ]; then
         run_apply_with_review "${chdir}" ${extra[@]+"${extra[@]}"}
+      elif tf_conftest_apply_required "${chdir}"; then
+        tf_conftest_apply_gated "${chdir}" ${extra[@]+"${extra[@]}"}
       else
-        # set -e: return 2 = run normal apply — must use || gated_ec=$?
-        gated_ec=0
-        _tf_conftest_apply_if_gated "${chdir}" ${extra[@]+"${extra[@]}"} || gated_ec=$?
-        if [ "${gated_ec}" -eq 0 ] || [ "${gated_ec}" -eq 1 ]; then
-          return "${gated_ec}"
-        fi
         tf_feature_print_cmd "${chdir}" apply ${compact[@]+"${compact[@]}"} ${extra[@]+"${extra[@]}"}
         terraform -chdir="${chdir}" apply ${compact[@]+"${compact[@]}"} ${extra[@]+"${extra[@]}"}
       fi

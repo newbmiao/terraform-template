@@ -54,21 +54,28 @@ tf_conftest_user_has_out() {
 	return 1
 }
 
-# True when plan JSON has creates/updates/deletes (not empty / not all no-op).
+# Return 0 for changes, 1 for no changes, or 2 when the plan cannot be checked.
 tf_conftest_plan_has_changes() {
 	local chdir=$1
 	local plan_file=$2
+	local changes
 
-	[ -f "${plan_file}" ] || return 1
-
-	if command -v jq >/dev/null 2>&1; then
-		terraform -chdir="${chdir}" show -json "${plan_file}" 2>/dev/null \
-			| jq -e '[.resource_changes[]? | select(.change.actions != ["no-op"])] | length > 0' >/dev/null
-		return
+	if ! command -v jq >/dev/null 2>&1; then
+		log "Error: jq is required to check the saved plan (run: tf install)"
+		return 2
 	fi
-
-	terraform -chdir="${chdir}" show -json "${plan_file}" 2>/dev/null \
-		| grep -qE '"actions":\[[^]]*"(create|delete|update)"'
+	if [ -f "${plan_file}" ] && changes="$(set -o pipefail
+		terraform -chdir="${chdir}" show -json "${plan_file}" 2>/dev/null |
+			jq -r 'select(type == "object" and has("planned_values")) |
+				[.resource_changes[]?.change.actions, .output_changes[]?.actions] |
+				any(. != ["no-op"])')"; then
+		case "${changes}" in
+			true) return 0 ;;
+			false) return 1 ;;
+		esac
+	fi
+	log "Error: could not inspect the saved plan for policy checks"
+	return 2
 }
 
 # plan|apply: ensure -out unless user/--save-plan already set TF_PLAN_OUTPUT.
@@ -115,12 +122,13 @@ tf_conftest_run_plan() {
 		return 1
 	}
 
-	if ! tf_conftest_plan_has_changes "${chdir}" "${resolved}"; then
-		log "Conftest: skipped (no plan changes)"
-		return 0
-	fi
-
-	tf_conftest_test_plan "${chdir}" "${resolved}"
+	local changes_status=0
+	tf_conftest_plan_has_changes "${chdir}" "${resolved}" || changes_status=$?
+	case "${changes_status}" in
+		0) tf_conftest_test_plan "${chdir}" "${resolved}" ;;
+		1) log "Conftest: skipped (no plan changes)" ;;
+		*) return 1 ;;
+	esac
 }
 
 tf_conftest_test_plan() {
@@ -151,14 +159,8 @@ tf_conftest_cleanup_tmp() {
 	fi
 }
 
-# 0 = handled apply (gated), 1 = error, 2 = caller should run normal apply
-_tf_conftest_apply_if_gated() {
-	local chdir=$1
-	shift
-
-	[ "${TF_CONFTEST_AUTO:-1}" = "0" ] && return 2
-	tf_conftest_stack_enabled "${chdir}" || return 2
-	tf_conftest_apply_gated "${chdir}" "$@"
+tf_conftest_apply_required() {
+	[ "${TF_CONFTEST_AUTO:-1}" != "0" ] && tf_conftest_stack_enabled "$1"
 }
 
 tf_conftest_apply_gated() {
@@ -178,10 +180,7 @@ tf_conftest_apply_gated() {
 	else
 		log "> terraform -chdir=${chdir} plan -input=false … -out=${tmp_plan}"
 	fi
-	set +e
-	terraform -chdir="${chdir}" plan -input=false ${compact[@]+"${compact[@]}"} -out="${tmp_plan}" -no-color ${extra[@]+"${extra[@]}"} >&2
-	ec=$?
-	set -e
+	terraform -chdir="${chdir}" plan -input=false ${compact[@]+"${compact[@]}"} -out="${tmp_plan}" -no-color ${extra[@]+"${extra[@]}"} >&2 || ec=$?
 	if [ "${ec}" -ne 0 ] && [ "${ec}" -ne 2 ]; then
 		rm -f "${tmp_plan}"
 		return "${ec}"
@@ -189,11 +188,19 @@ tf_conftest_apply_gated() {
 
 	tf_review_saved_plan "${chdir}" "${tmp_plan}" temporary
 
-	if ! tf_conftest_plan_has_changes "${chdir}" "${tmp_plan}"; then
-		log "No plan changes; skipping conftest and apply"
-		rm -f "${tmp_plan}"
-		return 0
-	fi
+	local changes_status=0
+	tf_conftest_plan_has_changes "${chdir}" "${tmp_plan}" || changes_status=$?
+	case "${changes_status}" in
+		1)
+			log "No plan changes; skipping conftest and apply"
+			rm -f "${tmp_plan}"
+			return 0
+			;;
+		2)
+			rm -f "${tmp_plan}"
+			return 1
+			;;
+	esac
 
 	if ! tf_conftest_test_plan "${chdir}" "${tmp_plan}"; then
 		rm -f "${tmp_plan}"
@@ -218,8 +225,8 @@ tf_conftest_apply_gated() {
 	else
 		log "> terraform -chdir=${chdir} apply ${tmp_plan}"
 	fi
-	terraform -chdir="${chdir}" apply ${compact[@]+"${compact[@]}"} "${tmp_plan}"
-	local apply_ec=$?
+	local apply_ec=0
+	terraform -chdir="${chdir}" apply ${compact[@]+"${compact[@]}"} "${tmp_plan}" || apply_ec=$?
 	rm -f "${tmp_plan}"
 	return "${apply_ec}"
 }

@@ -39,7 +39,7 @@ while IFS=' ' read -r role name extra || [ -n "${role:-}" ]; do
       # shellcheck disable=SC1090
       source "${_TF_LIB_ROOT}/${name}"
       ;;
-    loader | command | data) ;;
+    entry | loader | command | data) ;;
     *)
       echo "Error: unknown portable registry role '${role}'" >&2
       return 1

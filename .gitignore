@@ -19,6 +19,7 @@ state/
 .cache/
 *.tfplan
 *.plan
+*.review.html
 *.key
 *.pem
 *.p12

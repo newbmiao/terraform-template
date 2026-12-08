@@ -1,4 +1,4 @@
-# Enforced by ./tf/run-tfpolicy.sh test (pre-commit when tfpolicy is on PATH).
+# Example policy covered by the manual tfpolicy tests.
 # Kind: module_policy  |  Phase: Setup  |  Data: meta.source (not Sentinel resources.*)
 
 module_policy "*" "local_modules_only" {

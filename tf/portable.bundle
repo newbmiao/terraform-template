@@ -4,6 +4,8 @@
 #   loader  — bootstrap loader (packaged, never sourced by itself)
 #   command — standalone executable (packaged, not sourced)
 #   data    — copied as-is, not sourced
+#   entry   — root entrypoint (packaged, not sourced)
+entry tf.sh
 loader tf-wrapper-lib.sh
 source tf-ui-portable.sh
 source tf-lock-policy.sh
@@ -12,5 +14,8 @@ source tf-feature.config.sh
 source tf-conftest-plan.sh
 source tf-wrapper-features.sh
 command install.sh
+command lint.sh
+command check.sh
+data checkov-entrypoint.py
 data plan-review/render.py
 data plan-review/index.html

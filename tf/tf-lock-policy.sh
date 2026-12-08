@@ -3,18 +3,14 @@
 # Wired through stack dispatch and plan/apply feature routing.
 # Loaded by the portable wrapper library; stack adapters call enforce_tf_policy.
 #
-# Rules (TF_POLICY_*=0 disables each):
-#   destroy           blocked unless TF_ALLOW_DESTROY=1; scoped destroy needs -target when enabled below
-#   -target           allowed on plan and apply; required on destroy (when policy on)
-#   -auto-approve     apply | destroy
+# Rules (only the policies listed below are configurable):
+#   destroy mode      always blocked for destroy and apply -destroy
+#   -auto-approve     apply
 #   -lock=false      apply | destroy | refresh | import | taint | untaint | force-unlock | state rm|mv|push
 #   -replace          plan | apply | … (any cmd) requires at least one -target
 # Read-only: plan | validate | fmt | output | state list|show|… may use -lock=false
 
 # Per-policy enable (1 = enforce, default when unset). Disable: export VAR=0
-#   TF_POLICY_BLOCK_DESTROY        block destroy unless TF_ALLOW_DESTROY=1 (default on)
-#   TF_ALLOW_DESTROY               set to 1|yes to run destroy (one shell/session)
-#   TF_POLICY_BLOCK_MUTATION_TARGET block destroy without -target (full-stack destroy); apply may use -target
 #   TF_POLICY_BLOCK_AUTO_APPROVE   block -auto-approve on apply|destroy
 #   TF_POLICY_BLOCK_LOCK_FALSE     block -lock=false on state-mutating commands
 #   TF_POLICY_REQUIRE_REPLACE_TARGET require -target when -replace is used
@@ -38,17 +34,28 @@ _tf_flags_has_lock_false() {
   local arg
   for arg in "$@"; do
     case "${arg}" in
-      -lock=false | -lock=0) return 0 ;;
+      -lock=* | --lock=*)
+        case "${arg#*=}" in
+          0 | f | F | false | False | FALSE) return 0 ;;
+        esac
+        ;;
     esac
   done
   return 1
 }
 
-_tf_flags_has_auto_approve() {
+_tf_flags_has_enabled_bool() {
+  local flag=$1
+  shift
   local arg
   for arg in "$@"; do
     case "${arg}" in
-      -auto-approve) return 0 ;;
+      "-${flag}" | "--${flag}") return 0 ;;
+      "-${flag}="* | "--${flag}="*)
+        case "${arg#*=}" in
+          1 | t | T | true | True | TRUE) return 0 ;;
+        esac
+        ;;
     esac
   done
   return 1
@@ -58,7 +65,7 @@ _tf_flags_has_replace() {
   local arg
   for arg in "$@"; do
     case "${arg}" in
-      -replace | -replace=*) return 0 ;;
+      -replace | -replace=* | --replace | --replace=*) return 0 ;;
     esac
   done
   return 1
@@ -68,19 +75,22 @@ _tf_flags_has_target() {
   local arg
   for arg in "$@"; do
     case "${arg}" in
-      -target | -target=*) return 0 ;;
+      -target | -target=* | --target | --target=*) return 0 ;;
     esac
   done
   return 1
 }
 
-_tf_destroy_allowed() {
-	local raw="${TF_ALLOW_DESTROY:-}"
-	raw="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
-	case "$raw" in
-		1 | true | yes | on) return 0 ;;
-		*) return 1 ;;
-	esac
+_tf_apply_env_has_destroy() {
+  local args="$1 $2"
+  local flag='(^|[[:space:]])--?destroy(=(1|t|T|true|True|TRUE))?([[:space:]]|$)'
+
+  # Terraform also reads arguments from the environment. Check quoted and
+  # escaped spellings without evaluating any shell input.
+  args=${args//\'/}
+  args=${args//\"/}
+  args=${args//\\/}
+  [[ "${args}" =~ ${flag} ]]
 }
 
 _tf_command_mutates_state() {
@@ -124,29 +134,17 @@ guard_state_mutation() {
 enforce_tf_policy() {
 	local command=$1
 	shift
-
-	if [[ "${command}" == destroy ]] &&
-		_tf_policy_enabled TF_POLICY_BLOCK_DESTROY &&
-		! _tf_destroy_allowed; then
-		_tf_lock_log "Error: destroy is blocked — set TF_ALLOW_DESTROY=1 after explicit approval."
-		_tf_lock_log "  Re-run the wrapper with TF_ALLOW_DESTROY=1 after reviewing a full plan."
-		_tf_lock_log "  Disable permanently: TF_POLICY_BLOCK_DESTROY=0"
-		exit 1
-	fi
-
-  if [[ "${command}" == destroy ]] &&
-    _tf_policy_enabled TF_POLICY_BLOCK_MUTATION_TARGET &&
-    ! _tf_flags_has_target "$@"; then
-    _tf_lock_log "Error: destroy requires -target — full-stack destroy is blocked."
-    _tf_lock_log "  Scope: -target='ADDRESS' or module.* after a reviewed plan."
-    _tf_lock_log "  Also set TF_ALLOW_DESTROY=1 when destroy is approved."
-    _tf_lock_log "  Disable scoped-only destroy: TF_POLICY_BLOCK_MUTATION_TARGET=0"
+  if [[ "${command}" == destroy ]] ||
+    { [[ "${command}" == apply ]] &&
+      { _tf_flags_has_enabled_bool destroy "$@" ||
+        _tf_apply_env_has_destroy "${TF_CLI_ARGS:-}" "${TF_CLI_ARGS_apply:-}"; }; }; then
+    _tf_lock_log "Error: destroy and apply -destroy are disabled. Use plan -destroy for a preview."
     exit 1
   fi
 
-	if [[ "${command}" == apply || "${command}" == destroy ]] &&
+  if [[ "${command}" == apply ]] &&
     _tf_policy_enabled TF_POLICY_BLOCK_AUTO_APPROVE &&
-    _tf_flags_has_auto_approve "$@"; then
+    _tf_flags_has_enabled_bool auto-approve "$@"; then
     _tf_lock_log "Error: -auto-approve is blocked for ${command} — run interactively and review the plan."
     _tf_lock_log "  Disable: TF_POLICY_BLOCK_AUTO_APPROVE=0"
     exit 1

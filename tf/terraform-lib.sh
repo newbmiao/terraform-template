@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Core wrapper — sourced from ../tf.sh (sets TEMPLATE_WRAPPER_ROOT, TEMPLATE_TF_DIR).
+# Core wrapper — sourced from customize/router.sh (sets TEMPLATE_WRAPPER_ROOT, TEMPLATE_TF_DIR).
 # Interactive menu: tf/terraform-menu.sh
 
 : "${TEMPLATE_WRAPPER_ROOT:?TEMPLATE_WRAPPER_ROOT not set}"
@@ -51,7 +51,10 @@ Usage:
 Features:
   Auto-discovered workspace config, interactive menus, automatic backend init
   Safe state/mutation guards, saved-plan review, Conftest plan policies
-  Pre-commit: TFLint/OPA + tfpolicy tests · Pre-push: Checkov
+  Pre-commit: TFLint/OPA · Pre-push: Checkov
+  ./tf.sh review -o <path.html>     Render saved plan JSON from stdin
+  ./tf.sh lint [file ...]           TFLint/OPA (all tracked Terraform files by default)
+  ./tf.sh checkov [directory]       Checkov via Docker (base/ and infra/ by default)
 
 Setup:
   ./tf.sh conf [-g]                 show or regenerate workspace config
@@ -80,8 +83,8 @@ Secrets: TF_VAR_* in gitignored .env — not -var= on the CLI.
 
 Auto-init: like root tf — \`init -reconfigure -backend-config=backend.hcl\` before validate/plan/apply/output/state (not fmt).
 State rm/mv/push/pull: TF_STATE_CONFIRM=yes (same as root tf).
-Safety: destroy needs TF_ALLOW_DESTROY=1 and -target; apply/destroy reject -auto-approve;
-  state mutations reject -lock=false; -replace needs -target.
+Safety: destroy and apply -destroy are disabled. Use plan -destroy for a preview.
+  apply rejects -auto-approve; state mutations reject -lock=false; -replace needs -target.
 EOF
 }
 
@@ -153,7 +156,6 @@ apply_auto_tfvars() {
   export TF_CLI_ARGS_plan="${joined}"
   export TF_CLI_ARGS_apply="${joined}"
   export TF_CLI_ARGS_validate="${joined}"
-  export TF_CLI_ARGS_destroy="${joined}"
 }
 
 ensure_tf_version() {
@@ -168,12 +170,7 @@ terraform_init_then_state_list() {
   local backend_config=$2
   local shared_env=${3:-}
 
-  if [ -n "${shared_env}" ] && [ -f "${shared_env}" ]; then
-    set -a
-    # shellcheck source=/dev/null
-    source "${shared_env}"
-    set +a
-  fi
+  [ -z "${shared_env}" ] || load_tf_var_env "${shared_env}"
 
   TF_EXEC_AUTO_INIT_INPUT_FALSE=1
   TF_EXEC_BACKEND_IF_EXISTS=1
@@ -584,7 +581,7 @@ resolve_command_and_flags() {
     exit 1
   fi
   if [ -n "${MENU_PICK_TARGET:-}" ] && [ "${COMMAND}" != plan ] && [ "${COMMAND}" != apply ]; then
-    log "Error: -it supports plan/apply; destroy requires explicit -target flags"
+    log "Error: -it supports plan and apply"
     exit 1
   fi
 }
@@ -685,7 +682,7 @@ run_prepared_stack() {
   TF_EXEC_OUTPUT_INIT_MODE=silent
   TF_EXEC_OUTPUT_INIT_PRINT=0
   TF_EXEC_MUTATION_COMPACT=0
-  TF_EXEC_GUARD_TIMING=after-init
+  TF_EXEC_GUARD_TIMING=before
   TF_EXEC_BEFORE_ORDINARY_FN=template_before_ordinary_command
   tf_exec_run_prepared_unit "${WORK_DIR}" "${BACKEND_CONFIG}" "${COMMAND}" \
     ${run_flags[@]+"${run_flags[@]}"}
@@ -761,7 +758,8 @@ run_infra_batch() {
       rest+=("${token}" "$@")
       break
     fi
-    if is_infra_env_token "${token}"; then
+    if is_infra_env_token "${token}" &&
+      { [ "${token}" != all ] || [ "${#team_tokens[@]}" -gt 0 ]; }; then
       while IFS= read -r env; do
         env_tokens+=("${env}")
       done < <(split_csv "$(expand_csv_token envs "${token}")")

@@ -3,6 +3,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+if [ "${1:-}" = dashboard ]; then
+  shift
+  exec python3 -B "${ROOT}/tf/dashboard/render.py" "$@"
+fi
+
 if [ "${1:-}" = review ]; then
   case "${2:-}" in
     *.tfplan) ;; # Saved binaries require the checkout's workspace routing.

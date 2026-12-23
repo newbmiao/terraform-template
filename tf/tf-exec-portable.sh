@@ -10,6 +10,19 @@ tf_exec_terraform() {
   terraform -chdir="${work_dir}" "$@"
 }
 
+# Only an actual successful apply reaches the background refresh. A reviewed
+# plan can also return success when cancelled or unchanged.
+tf_exec_apply() {
+  local work_dir=$1
+  shift
+  tf_exec_terraform "${work_dir}" apply "$@" || return $?
+
+  # Keep the worker out of wrapper waits and close inherited terminal/pipes.
+  (
+    python3 -B "${_TF_LIB_ROOT}/dashboard/render.py" --no-open &
+  ) </dev/null >/dev/null 2>&1 || :
+}
+
 tf_exec_invoke() {
   local work_dir=$1
   local print_command=$2

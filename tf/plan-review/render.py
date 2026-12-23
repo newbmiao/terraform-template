@@ -6,7 +6,7 @@ import json
 import re
 import sys
 from difflib import SequenceMatcher, unified_diff
-from itertools import islice
+from itertools import groupby, islice
 from xml.etree import ElementTree
 from collections import Counter, defaultdict
 from html import escape
@@ -34,12 +34,16 @@ FIELD_LABELS = {
     "patterns_to_match": "Path pattern",
     "cdn_frontdoor_origin_group_id": "Origin group",
     "cdn_frontdoor_custom_domain_ids": "Custom domain",
+    "cdn_frontdoor_rule_set_ids": "Front Door rule sets",
+    "cdn_frontdoor_rule_set_id": "Front Door rule set",
     "cdn_frontdoor_endpoint_id": "Front Door endpoint",
     "host_name": "Host name",
     "https_redirect_enabled": "Redirect HTTP to HTTPS",
 }
 FIELD_ORDER = {name: position for position, name in enumerate(FIELD_LABELS)}
 COMPACT_LISTS = {"patterns_to_match": "Path patterns", "supported_protocols": "Supported protocols"}
+JSON_WRAP_POINT = re.compile(r'(?<=,)(?=\s*(?:["{\[]|&quot;|&#(?:34|x22);))')
+DIFF_TOKEN = re.compile(r"\w+(?:[.-][\w-]+)*|[^\w]+")
 WAF_EXCLUSION_SELECTOR = re.compile(
     r"(?P<rule>\$\.managed_rule\[(?P<managed>\d+)\]\.override\[(?P<group>\d+)\]\.rule\[(?P<index>\d+)\])"
     r"\.exclusion\[(?P<exclusion>\d+)\]\.selector$"
@@ -106,7 +110,7 @@ def changed_values(before, after, before_sensitive, after_sensitive, unknown, pa
         return
     if unknown is True:
         # A whole container can become unknown. Never render its nested values here.
-        previous = "(object or list)" if isinstance(before, (dict, list)) else display(before)
+        previous = "(object or list)" if isinstance(before, (dict, list)) and before else display(before)
         yield path, previous, "(known after apply)"
         return
     if (before is not MISSING and after is not MISSING and type(before) is not type(after)
@@ -214,19 +218,117 @@ def xml_lines(text):
         return None
 
 
-def text_diff(left, right):
+def changed_line_excerpts(before, after):
+    old_tokens, new_tokens = (DIFF_TOKEN.findall(line[1:].rstrip("\n")) for line in (before, after))
+    matcher = SequenceMatcher(None, old_tokens, new_tokens, autojunk=False)
+    excerpts = []
+    for group in matcher.get_grouped_opcodes(n=4):
+        rows = []
+        source = []
+        for marker, tokens, offset in (("-", old_tokens, 1), ("+", new_tokens, 3)):
+            segments = [(code[0], "".join(tokens[code[offset]:code[offset + 1]])) for code in group]
+            if not any(text for operation, text in segments if operation != "equal"):
+                continue
+            source.append("".join(text for _, text in segments))
+            content = []
+            for operation, text in segments:
+                if operation == "equal":
+                    if len(text) > 80:
+                        text = text[:40] + " … " + text[-40:]
+                    content.append(wrap_diff_text(text))
+                elif text:
+                    content.append(f'<mark>{wrap_diff_text(text)}</mark>')
+            rows.append(diff_row(marker, "".join(content)))
+        excerpts.append(("\n".join(source), '<div class="diff-excerpt">' + "".join(rows) + "</div>"))
+    return excerpts
+
+
+def model_diff_groups(preview, deployments):
+    groups = defaultdict(list)
+    names = defaultdict(set)
+    other = []
+    for source, markup in preview:
+        references = deployments.keys() & set(DIFF_TOKEN.findall(source))
+        models = {deployments[name][0] for name in references}
+        if len(models) == 1:
+            model = models.pop()
+            names[model].update(references)
+            groups[model].append(markup)
+        elif source:
+            other.append(markup)
+    if not groups:
+        return ""
+
+    cards = []
+    for model, changes in sorted(groups.items()):
+        by_settings = defaultdict(list)
+        for name in sorted(names[model]):
+            by_settings[deployments[name][1]].append(f"<code>{escape(name)}</code>")
+        deployments_markup = "".join(
+            '<span class="model-diff-settings">'
+            f'{" · ".join(deployment_names + ([escape(settings)] if settings else []))}</span>'
+            for settings, deployment_names in by_settings.items()
+        )
+        cards.append(
+            '<details class="model-diff"><summary>'
+            f'<strong>{escape(model)}</strong>{deployments_markup}</summary>'
+            f'<div class="diff-excerpts">{"".join(changes)}</div></details>'
+        )
+    if other:
+        cards.append(field_disclosure("Other policy changes", [f'<div class="diff-excerpts">{"".join(other)}</div>']))
+    return '<div class="model-diffs">' + "".join(cards) + "</div>"
+
+
+def text_diff(left, right, model_deployments=None):
     old_xml, new_xml = xml_lines(left), xml_lines(right)
     if old_xml is not None and new_xml is not None and old_xml != new_xml:
         left, right = old_xml, new_xml
     elif "\n" not in left and "\n" not in right:
         return None
     # Keeping the original lines also preserves YAML indentation and comments.
-    lines = unified_diff(left.splitlines(keepends=True), right.splitlines(keepends=True), n=1)
+    lines = list(islice(unified_diff(left.splitlines(keepends=True), right.splitlines(keepends=True), n=1), 2, None))
+    if not lines:
+        return None
+    full = diff_lines(lines)
+    if len(lines) <= 16 and all(len(line) <= 240 for line in lines):
+        return full
+
+    preview = []
+    for changed, group in groupby(lines, key=lambda line: line[0] in "+-"):
+        block = list(group)
+        if changed and len(block) == 2 and block[0][0] == "-" and block[1][0] == "+" and max(map(len, block)) > 240:
+            preview.extend(changed_line_excerpts(*block))
+            continue
+        if not changed:
+            block = [line if len(line) <= 240 else line[:145] + " … " + line[-90:] for line in block]
+        preview.append(("".join(block) if changed else "", diff_lines(block)))
+    compact = model_diff_groups(preview, model_deployments) if model_deployments else ""
+    if not compact:
+        compact = '<div class="diff-excerpts">' + "".join(markup for _, markup in preview) + "</div>"
+    return compact + field_disclosure(
+        "Show full diff", [f'<div class="full-text-diff">{full}</div>']
+    )
+
+
+def wrap_diff_text(content):
+    return "<wbr>".join(map(escape, JSON_WRAP_POINT.split(content)))
+
+
+def diff_row(marker, content):
+    style = {"+": "added", "-": "removed"}.get(marker, "")
+    return (
+        f'<span class="json-line {style}"><span class="json-marker">{marker}</span>'
+        f'<span class="json-line-text">{content}</span></span>'
+    )
+
+
+def diff_lines(lines):
     markup = []
-    for line in islice(lines, 2, None):
-        style = {"+": "added", "-": "removed"}.get(line[:1], "")
-        markup.append(f'<span class="json-line {style}">{escape(line.rstrip(chr(10)))}</span>')
-    return "".join(markup) or None
+    for line in lines:
+        marker = line[:1] if line[:1] in ("+", "-", " ") else ""
+        content = line[len(marker):].rstrip("\n")
+        markup.append(diff_row(marker, wrap_diff_text(content)))
+    return "".join(markup)
 
 
 def document_changes(old, new, path="$"):
@@ -260,12 +362,12 @@ def document_changes(old, new, path="$"):
     yield from changed_values(old, new, None, None, None, path)
 
 
-def document_diff(before, after):
+def document_diff(before, after, model_deployments=None):
     old, new = encoded_document(before), encoded_document(after)
     if old is None and new is None:
         if not before.startswith('"') or not after.startswith('"'):
             return None
-        lines = text_diff(json.loads(before), json.loads(after))
+        lines = text_diff(json.loads(before), json.loads(after), model_deployments)
         return f'<div class="json-diff">{lines}</div>' if lines else None
     fields = []
     if old is None:
@@ -360,7 +462,137 @@ def waf_exclusion_preview(resource, rows):
     )
 
 
-def resource_card(resource, action, parent_name=None, domain_additions=None, path_role=None):
+WAF_LIST = re.compile(
+    r"\$\.(managed_rule\[\d+\](?:\.override\[\d+\](?:\.rule\[\d+\])?)?\.exclusion"
+    r"|custom_rule\[\d+\]\.match_condition\[\d+\]\.match_values)\[\d+\](?:\.\w+)?"
+)
+
+
+def waf_paths(pattern):
+    """Expand only simple URI alternatives. Never run a plan-supplied regex."""
+    suffix = r"/?(\?|$)"
+    prefixes = {"^[^?]*/": "Any path prefix", "^(https?://[^/?]+)?/": "Root path", "^/": "Root path"}
+    prefix = next((p for p in prefixes if pattern.startswith(p)), None)
+    if not prefix or not pattern.endswith(suffix) or len(pattern) > 256:
+        return None
+    path = "/" + pattern[len(prefix):-len(suffix)]
+    if "{" in path or "}" in path:
+        return None
+    path = path.replace("[0-9]+", "{id}").replace("[^/?]+", "{segment}").replace("[^/]+", "{segment}")
+    if not re.fullmatch(r"[\w/()|?-]+(?:\{(?:id|segment)\}[\w/()|?-]*)*", path):
+        return None
+    pending, paths = [path], set()
+    budget = 256
+    while pending:
+        budget -= 1
+        if budget < 0:
+            return None
+        value = pending.pop()
+        match = re.search(r"\(([^()]*)\)(\?)?", value)
+        if not match:
+            if re.search(r"[()?|]", value):
+                return None
+            paths.add(value)
+            continue
+        choices = match[1].split("|")
+        if match[2]:
+            choices.append("")
+        if len(pending) + len(paths) + len(choices) > 64:
+            return None
+        pending.extend(value[:match.start()] + choice + value[match.end():] for choice in choices)
+    return prefixes[prefix], paths
+
+
+def waf_regex_preview(before, after):
+    old, new = waf_paths(before), waf_paths(after)
+    if old and new and old[1] != new[1]:
+        scope = ""
+        if old[0] != new[0]:
+            scope = f'<span>{old[0]} → {new[0]}</span>'
+        if "[^/]+" in before and "[^/]+" not in after and "[^/?]+" in after:
+            scope += "<span>Segment matching now stops at the query string.</span>"
+        return scope + "".join(
+            diff_row(marker, escape(path))
+            for marker, paths in (("-", old[1] - new[1]), ("+", new[1] - old[1]))
+            for path in sorted(paths)
+        ) + '<span class="field-count">Path patterns only · See Terraform field changes for the exact regex.</span>'
+    return diff_row("-", escape(before)) + diff_row("+", escape(after))
+
+
+def waf_entries(resource, keys, side):
+    values = public_value(resource, *keys, side=side)
+    if not isinstance(values, list):
+        return None
+    entries = Counter()
+    for i, value in enumerate(values):
+        if keys[-1] == "exclusion":
+            attrs = ("selector", "operator", "match_variable")
+            if not isinstance(value, dict) or set(value) != set(attrs):
+                return None
+            entry = tuple(public_string(resource, *keys, i, attr, side=side) for attr in attrs)
+        else:
+            entry = (public_string(resource, *keys, i, side=side),)
+        if not all(entry):
+            return None
+        entries[entry] += 1
+    return entries
+
+
+def waf_list_preview(resource, rows):
+    """Compare unordered entries only within a stable rule and condition."""
+    paths = defaultdict(list)
+    for path, _, _ in rows:
+        match = WAF_LIST.fullmatch(path)
+        if match:
+            paths[match[1]].append(path)
+
+    previews, covered = [], set()
+    for prefix, fields in paths.items():
+        keys = tuple(int(k) if k.isdigit() else k for k in re.findall(r"\w+", prefix))
+        scope = keys[:-1]
+
+        def stable(*path):
+            old = public_string(resource, *path, side="before")
+            return old if old and old == public_string(resource, *path, side="after") else None
+
+        if keys[-1] == "exclusion":
+            labels = [stable(*scope[:2], "type"), stable(*scope[:2], "version")]
+            if "override" in keys:
+                labels.append(stable(*scope[:4], "rule_group_name"))
+            if "rule" in keys:
+                labels.append(stable(*scope, "rule_id"))
+            title = "Managed rule exclusions"
+        else:
+            labels = [stable(*scope[:2], "name"), stable(*scope, "match_variable"), stable(*scope, "operator")]
+            title = "Custom rule"
+        if not all(labels):
+            continue
+
+        # Never reconstruct values from masked or partially known lists.
+        if any(old.startswith("(") or new.startswith("(") for path, old, new in rows if path in fields):
+            continue
+        old = waf_entries(resource, keys, "before")
+        new = waf_entries(resource, keys, "after")
+        if old is None or new is None:
+            continue
+        removed, added = list((old - new).elements()), list((new - old).elements())
+        caption = escape(" · ".join([title, *labels]))
+        if not removed and not added:
+            body = '<p>Order changed only</p>'
+        elif labels[-2:] == ["RequestUri", "RegEx"] and len(removed) == len(added) == 1:
+            body = waf_regex_preview(removed[0][0], added[0][0])
+        else:
+            body = "".join(
+                diff_row(marker, " · ".join(map(escape, entry)))
+                for marker, entries in (("-", removed), ("+", added)) for entry in entries
+            )
+        if body:
+            previews.append(f'<div class="compact-only diff-excerpts"><strong>{caption}</strong>{body}</div>')
+            covered.update(fields)
+    return "".join(previews), covered
+
+
+def resource_card(resource, action, parent_name=None, domain_changes=None, path_role=None):
     change = resource["change"]
     rows = list(changed_values(
         MISSING if change.get("before") is None else change["before"],
@@ -371,19 +603,27 @@ def resource_card(resource, action, parent_name=None, domain_additions=None, pat
     rows.sort(key=lambda row: FIELD_ORDER.get(
         row[0].removeprefix("$.").split("[", 1)[0], len(FIELD_ORDER)
     ))
-    visible_domain_fields = {
-        path.removesuffix(".cdn_frontdoor_domain_id")
-        for path, before, after in rows
-        if path.endswith(".cdn_frontdoor_domain_id") and before == "—" and after == "(known after apply)"
-    }
-    domain_additions = {
-        path: hostname for path, hostname in (domain_additions or {}).items() if path in visible_domain_fields
-    }
-    changes = [
-        '<div class="field"><div class="field-name">Protected hostname</div>'
-        f'{diff_line(display(hostname), "added", "+", "Added")}</div>'
-        for hostname in domain_additions.values()
-    ]
+    waf_preview, waf_fields, waf_details = "", set(), []
+    if action == "Update" and resource.get("type") == FRONT_DOOR_WAF:
+        waf_preview = waf_exclusion_preview(resource, rows)
+        if waf_preview:
+            waf_fields = {path for path, _, _ in rows}
+        else:
+            waf_preview, waf_fields = waf_list_preview(resource, rows)
+    changes = []
+    association_fields = None
+    if domain_changes:
+        added, removed, domain_path = domain_changes
+        association_fields = re.compile(rf"{re.escape(domain_path)}\[\d+\]\.(active|cdn_frontdoor_domain_id)")
+        for hosts, operation, marker, label in (
+            (added, "added", "+", "Add domain to WAF association"),
+            (removed, "removed", "−", "Remove domain from WAF association"),
+        ):
+            changes.extend(
+                f'<div class="field compact-only"><div class="field-name">{label}</div>'
+                f'{diff_line(display(hostname), operation, marker, label)}</div>'
+                for hostname in hosts
+            )
     secondary = []
     computed = []
     primary_fields = COMPACT_PRIMARY_FIELDS.get(resource.get("type")) if action == "Add" else None
@@ -396,27 +636,30 @@ def resource_card(resource, action, parent_name=None, domain_additions=None, pat
             if isinstance(new_map[key], dict) and re.fullmatch(r"[\w-]+", key)
         }
     for path, before, after in rows:
+        hint = resource.get("_reference_hints", {}).get(path)
+        if hint and after == "(known after apply)":
+            after = display(f"{hint}\n(ID known after apply)")
         low_signal = action == "Add" and before == "—" and after in (
             "(known after apply)", "null", "{}", "[]"
         )
-        association_detail = path.rpartition(".")[0] in domain_additions
+        association_detail = association_fields and association_fields.fullmatch(path)
         top_level = re.split(r"[.\[]", path.removeprefix("$."), maxsplit=1)[0]
-        target = changes
+        target = waf_details if path in waf_fields else changes
         if top_level in new_records and path.startswith(f"$.{top_level}."):
             target = new_records[top_level]
-        elif low_signal or association_detail:
+        elif low_signal and not association_detail:
             target = computed
         elif primary_fields and top_level not in primary_fields and not (
             (top_level == "enabled" and after == "false") or "(sensitive)" in (before, after)
         ):
             target = secondary
-        detail_class = " detailed-only" if path in merged_lists else ""
+        detail_class = " detailed-only" if path in merged_lists or association_detail else ""
         comparison_class = (
             " comparison" if before != "—" and after != "—" and max(len(before), len(after)) <= 160 else ""
         )
         if path in merged_lists and merged_lists[path]:
             target.append(merged_lists[path])
-        values = document_diff(before, after)
+        values = document_diff(before, after, resource.get("_model_deployments"))
         if values is None:
             values = diff_line(before, "removed", "−", "Before") + diff_line(after, "added", "+", "After")
             if max(len(before), len(after)) > 640:
@@ -437,12 +680,10 @@ def resource_card(resource, action, parent_name=None, domain_additions=None, pat
         diff += field_disclosure(f"More settings ({len(secondary)})", secondary)
     if computed:
         diff += field_disclosure(f"Provider details ({len(computed)})", computed)
+    if waf_preview:
+        diff = waf_preview + diff + field_disclosure(f"Terraform field changes ({len(waf_details)})", waf_details)
     if not diff:
         diff = "<p>No attribute differences shown.</p>"
-    if action == "Update" and resource.get("type") == FRONT_DOOR_WAF:
-        exclusion_preview = waf_exclusion_preview(resource, rows)
-        if exclusion_preview:
-            diff = exclusion_preview + field_disclosure(f"Terraform field changes ({len(rows)})", [diff])
     replacement = ""
     if action == "Replace":
         order = "Create, then delete" if change["actions"][0] == "create" else "Delete, then create"
@@ -460,10 +701,7 @@ def resource_card(resource, action, parent_name=None, domain_additions=None, pat
         kind = "Application Insights workbook"
     identity = resource.get("index", resource.get("name", resource["address"]))
     detail = kind
-    if domain_additions:
-        identity = "Domain associations"
-        detail = ", ".join(f"Add {host}" for host in domain_additions.values())
-    elif resource.get("type") == "output":
+    if resource.get("type") == "output":
         identity = str(identity).replace("_", " ").capitalize()
         detail = "Terraform output"
     elif str(identity) == parent_name:
@@ -493,9 +731,12 @@ def resource_card(resource, action, parent_name=None, domain_additions=None, pat
         detail = f"{detail} · Deposed instance {resource['deposed']}".lstrip(" ·")
     preview = route_preview(rows) if action == "Add" and resource.get("type") == FRONT_DOOR_ROUTE else ""
     preview_label = f'<span class="route-preview compact-only">{escape(preview)}</span>' if preview else ""
+    expanded = " open" if waf_preview else ""
     field_count = f'<span class="field-count">{len(rows)} {"field" if len(rows) == 1 else "fields"}</span>'
+    if waf_preview:
+        field_count = f'<span class="field-count compact-only">WAF changes</span><span class="detailed-only">{field_count}</span>'
     return (
-        f'<details class="resource" data-action="{action}" data-filter="{filter_category(action, resource)}" data-review-key="{review_key}"><summary class="resource-summary">'
+        f'<details class="resource"{expanded} data-action="{action}" data-filter="{filter_category(action, resource)}" data-review-key="{review_key}"><summary class="resource-summary">'
         f'<span class="resource-name">{escape(str(identity))}</span>'
         f'<span class="resource-kind">{escape(detail)}</span>'
         f'<span class="badge">{action}</span><span class="reviewed-label" hidden>Reviewed</span>'
@@ -506,21 +747,54 @@ def resource_card(resource, action, parent_name=None, domain_additions=None, pat
     )
 
 
-def public_string(resource, *path):
+def public_value(resource, *path, side=None):
     change = resource["change"]
-    side = "after" if change.get("after") is not None else "before"
+    side = side or ("after" if change.get("after") is not None else "before")
     value, sensitive = change.get(side), change.get(f"{side}_sensitive")
-    previous_sensitive = change.get("before_sensitive")
+    other_sensitive = change.get("before_sensitive" if side == "after" else "after_sensitive")
     for key in path:
-        if previous_sensitive is True:
+        if other_sensitive is True or sensitive is True:
             return None
-        previous_sensitive = child(previous_sensitive, key)
-        if sensitive is True:
-            return None
+        other_sensitive = child(other_sensitive, key)
         value, sensitive = child(value, key), child(sensitive, key)
-    if previous_sensitive is not True and sensitive is not True and isinstance(value, str) and value:
+    if other_sensitive is not True and sensitive is not True:
         return value
     return None
+
+
+def public_string(resource, *path, side=None):
+    value = public_value(resource, *path, side=side)
+    return value if isinstance(value, str) and value else None
+
+
+def added_model_deployments(resources):
+    deployments = {}
+    for action, resource in resources:
+        if action != "Add":
+            continue
+        if resource.get("type") == "azurerm_cognitive_deployment":
+            model_path, sku_path = ("model", 0), ("sku", 0)
+        elif resource.get("type") == "azapi_resource":
+            arm_type = public_string(resource, "type") or ""
+            if arm_type.split("@", 1)[0].casefold() != "microsoft.cognitiveservices/accounts/deployments":
+                continue
+            model_path, sku_path = ("body", "properties", "model"), ("body", "sku")
+        else:
+            continue
+        deployment = public_string(resource, "name")
+        model = public_string(resource, *model_path, "name")
+        if not deployment or not model:
+            continue
+        version = public_string(resource, *model_path, "version")
+        sku = public_string(resource, *sku_path, "name")
+        capacity = public_value(resource, *sku_path, "capacity")
+        settings = " · ".join(filter(None, (
+            f"Version {version}" if version else None,
+            sku,
+            f"Capacity {capacity:,}" if type(capacity) is int else None,
+        )))
+        deployments[deployment] = (model, settings)
+    return deployments
 
 
 def arm_id(resource, *path):
@@ -586,7 +860,58 @@ def provider_groups(resources, plan):
     return sections, placed, options
 
 
+def reference_hints(resources, plan):
+    """Match pending root-module IDs to public names. References are dependencies, not values."""
+    root = (plan.get("configuration") or {}).get("root_module") or {}
+    configs = {item["address"]: item for item in root.get("resources") or []}
+    pending = {r["address"]: r for _, r in resources
+               if not r.get("module_address") and not r.get("deposed")
+               and child(r["change"].get("after_unknown"), "id") is True}
+    hints = defaultdict(dict)
+    for _, resource in resources:
+        if resource.get("module_address") or resource.get("deposed"):
+            continue
+        address = resource["address"]
+        base = address.partition("[")[0]
+        suffix = address[len(base):]
+        config = configs.get(base, {})
+        unknown = resource["change"].get("after_unknown")
+        for field, expr in (config.get("expressions") or {}).items():
+            mask = child(unknown, field)
+            if not field.endswith(("_id", "_ids")) or not (mask is True or mask == [True]):
+                continue
+            refs = set(expr.get("references") or [])
+            if "each.value.id" in refs:
+                refs.update(config.get("for_each_expression", {}).get("references") or [])
+            candidates = {ref.removesuffix(".id") for ref in refs if ref.endswith(".id")}
+            if suffix and refs.intersection({"each.key", "each.value.id", "count.index"}):
+                candidates.update(ref + suffix for ref in refs if "[" not in ref)
+            matches = pending.keys() & candidates
+            if len(matches) == 1:
+                target = pending[matches.pop()]
+                name = public_string(target, "name", side="after") or public_string(
+                    target, "display_name", side="after"
+                )
+                if name:
+                    path = f"$.{field}" if mask is True else f"$.{field}[0]"
+                    hints[address][path] = name
+    return hints
+
+
 def grouped_cards(resources, plan):
+    hints = reference_hints(resources, plan)
+    deployments = added_model_deployments(resources)
+    resources = [(action, dict(r, _reference_hints=hints[r["address"]]))
+                 if r["address"] in hints else (action, r) for action, r in resources]
+    if deployments:
+        policy_types = {
+            "azurerm_api_management_api_policy",
+            "azurerm_api_management_policy_fragment",
+            "azurerm_api_management_product_policy",
+        }
+        resources = [(action, dict(resource, _model_deployments=deployments))
+                     if resource.get("type") in policy_types else (action, resource)
+                     for action, resource in resources]
     children = defaultdict(list)
     parents = {}
     paths, placed, options = provider_groups(resources, plan)

@@ -18,6 +18,8 @@ scripts/          local operational commands
 
 ```bash
 ./tf.sh conf
+./tf.sh dashboard                # open local inventory (Python 3.9+)
+./tf.sh dashboard --no-open      # refresh without opening a browser
 ./tf.sh b platform init
 ./tf.sh i teama staging plan -refresh=false
 ./tf.sh b platform -ioj          # JSON outputs
@@ -26,6 +28,8 @@ scripts/          local operational commands
 ./tf.sh checkov                  # Security scan (needs Docker)
 ./tf.sh -i                       # menu (needs fzf)
 ```
+
+Successful applies refresh the local dashboard in the background. Reload the tab to see changes. Keep `tmp/dashboard/index.html` private because it contains resource details and selected output values.
 
 | Pattern | Meaning |
 |---------|---------|

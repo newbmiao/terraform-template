@@ -249,6 +249,17 @@ tf_plan_report_has_changes() {
   ! rg -q -e '^No changes' "${report_path}"
 }
 
+tf_open_plan_review() {
+  local review=$1
+  [ "${TF_FEATURE_OPEN_PLAN_REVIEW:-0}" = 1 ] || return 0
+
+  case "$(uname -s)" in
+    Darwin) open "${review}" >/dev/null 2>&1 ;;
+    Linux) xdg-open "${review}" >/dev/null 2>&1 ;;
+    *) return 0 ;;
+  esac
+}
+
 # Run after Terraform successfully writes a plan file.
 tf_review_saved_plan() {
   local chdir=$1 plan=$2
@@ -266,6 +277,7 @@ tf_review_saved_plan() {
         python3 "${_TF_LIB_ROOT}/plan-review/render.py" --skip-empty -o "${output}")"; then
     if [ -n "${rendered}" ]; then
       log "Plan review: ${rendered}"
+      tf_open_plan_review "${rendered}" || log "Warning: could not open the HTML plan review in the default browser."
     else
       log "Plan review skipped: no changes."
     fi
@@ -358,7 +370,7 @@ run_apply_with_review() {
   case "${answer}" in
     y | Y | yes | YES)
       tf_feature_print_cmd "${chdir}" apply -compact-warnings "${TF_PLAN_OUTPUT}"
-      terraform -chdir="${chdir}" apply -compact-warnings "${TF_PLAN_OUTPUT}"
+      tf_exec_apply "${chdir}" -compact-warnings "${TF_PLAN_OUTPUT}"
       ;;
     *)
       log "Apply cancelled. Saved plan remains at ${TF_PLAN_OUTPUT}"
@@ -422,6 +434,7 @@ wrapper_feature_run_plan_apply() {
 
   case "${command}" in
     plan)
+      local TF_FEATURE_OPEN_PLAN_REVIEW=0
       if flags_has_detailed_exitcode ${extra[@]+"${extra[@]}"}; then
         run_plan_detailed_exitcode "${chdir}" plan -input=false ${compact[@]+"${compact[@]}"} ${extra[@]+"${extra[@]}"}
       else
@@ -435,7 +448,7 @@ wrapper_feature_run_plan_apply() {
         tf_conftest_apply_gated "${chdir}" ${extra[@]+"${extra[@]}"}
       else
         tf_feature_print_cmd "${chdir}" apply ${compact[@]+"${compact[@]}"} ${extra[@]+"${extra[@]}"}
-        terraform -chdir="${chdir}" apply ${compact[@]+"${compact[@]}"} ${extra[@]+"${extra[@]}"}
+        tf_exec_apply "${chdir}" ${compact[@]+"${compact[@]}"} ${extra[@]+"${extra[@]}"}
       fi
       ;;
     *)

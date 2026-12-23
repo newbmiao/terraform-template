@@ -52,6 +52,7 @@ Features:
   Auto-discovered workspace config, interactive menus, automatic backend init
   Safe state/mutation guards, saved-plan review, Conftest plan policies
   Pre-commit: TFLint/OPA · Pre-push: Checkov
+  ./tf.sh dashboard [--no-open]     Build and optionally open the local state inventory
   ./tf.sh review -o <path.html>     Render saved plan JSON from stdin
   ./tf.sh lint [file ...]           TFLint/OPA (all tracked Terraform files by default)
   ./tf.sh checkov [directory]       Checkov via Docker (base/ and infra/ by default)

@@ -226,7 +226,7 @@ tf_conftest_apply_gated() {
 		log "> terraform -chdir=${chdir} apply ${tmp_plan}"
 	fi
 	local apply_ec=0
-	terraform -chdir="${chdir}" apply ${compact[@]+"${compact[@]}"} "${tmp_plan}" || apply_ec=$?
+	tf_exec_apply "${chdir}" ${compact[@]+"${compact[@]}"} "${tmp_plan}" || apply_ec=$?
 	rm -f "${tmp_plan}"
 	return "${apply_ec}"
 }

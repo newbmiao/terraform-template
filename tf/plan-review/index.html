@@ -88,9 +88,26 @@
     .field > .review-fields { grid-column: 2; min-width: 0; }
     .json-diff { min-width: 0; grid-column: 2 / -1; overflow-wrap: anywhere; }
     .json-path > code { display: block; padding: 4px 8px; background: #f0f3f7; font-size: .8rem; }
-    .json-line { display: block; white-space: pre-wrap; padding: 1px 8px; font: .8rem/1.45 monospace; }
+    .json-line {
+      display: grid; grid-template-columns: 1.4em minmax(0, 1fr);
+      padding: 2px 8px; font: .8rem/1.5 monospace;
+    }
+    .json-marker { font-weight: 700; }
+    .json-line-text { white-space: pre-wrap; overflow-wrap: anywhere; }
     .json-line.added { background: #eaf7ee; }
     .json-line.removed { background: #fcecee; }
+    .diff-excerpts { display: grid; gap: 6px; padding: 6px 8px; }
+    .diff-excerpt { min-width: 0; border: 1px solid #d5dce7; border-radius: 5px; overflow: hidden; }
+    .diff-excerpt .json-line-text { color: #4a5568; }
+    .diff-excerpt mark { border-radius: 2px; font-weight: 650; color: #182236; }
+    .diff-excerpt .added mark { background: #bde9c8; }
+    .diff-excerpt .removed mark { background: #f5c2c3; }
+    .model-diffs { display: grid; gap: 6px; padding: 6px 8px; }
+    .model-diff { min-width: 0; border: 1px solid #bddbc9; border-radius: 5px; background: #f2faf5; }
+    .model-diff > summary { padding: 6px 10px; font-size: .86rem; color: #185a39; }
+    .model-diff-settings { display: block; margin-inline-start: 1em; font-size: .8rem; color: #4a5568; }
+    .model-diff[open] > summary { border-bottom: 1px solid #bddbc9; }
+    .full-text-diff { max-height: 24rem; overflow: auto; }
     .field > .review-fields > summary { border-top: 0; }
     .field > .review-fields .value { max-height: 20rem; overflow: auto; }
     [data-view="compact"] .detailed-only, [data-view="detailed"] .compact-only { display: none; }

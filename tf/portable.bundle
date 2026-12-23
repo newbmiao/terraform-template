@@ -19,3 +19,8 @@ command check.sh
 data checkov-entrypoint.py
 data plan-review/render.py
 data plan-review/index.html
+data dashboard/render.py
+data dashboard/catalogue.py
+data dashboard/network_view.py
+data dashboard/output_view.py
+data dashboard/index.html

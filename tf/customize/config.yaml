@@ -1,0 +1,5 @@
+schemaVersion: 1
+workspace:
+  defaultStack: platform
+  interactiveDefault: plan
+  environmentOrder: [prod, staging]

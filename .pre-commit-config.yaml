@@ -34,12 +34,19 @@ repos:
 
   - repo: local
     hooks:
+      - id: tfgo
+        name: Validate TFGo configuration
+        entry: tfgo config-check
+        language: system
+        pass_filenames: false
+        stages: [pre-commit]
+        files: ^tf/customize/.*\.ya?ml$
       - id: terraform_validate_tflint
         name: tflint + OPA Rego tests
-        entry: tf/tflint-env.sh
-        language: script
+        entry: tfgo lint
+        language: system
         require_serial: true
-        files: \.(tf|tfvars)$|^tf/\.tflint\.hcl$|^tf/\.tflint\.d/policies/|^tf/tflint-env\.sh$
+        files: \.(tf|tfvars)$|^tf/\.tflint\.hcl$|^tf/\.tflint\.d/policies/
       - id: block_tf_sensitive_paths
         name: block committed .env and tfstate
         language: script

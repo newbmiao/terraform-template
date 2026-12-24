@@ -24,7 +24,7 @@ variable "platform_network" {
     private_subnet_ids = list(string)
     public_subnet_ids  = optional(list(string), [])
   })
-  description = "Platform network for this environment — copy from ./tf.sh b platform output -json network_by_environment or your IPAM."
+  description = "Platform network for this environment — copy from tfgo b platform output -json network_by_environment or your IPAM."
 }
 
 variable "workloads" {

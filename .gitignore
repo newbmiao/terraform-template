@@ -33,3 +33,7 @@ credentials*.json
 
 tmp/
 __pycache__/
+
+# Keep accidental local binaries out of version control
+/tf/tfgo
+/tf/tfgo.exe

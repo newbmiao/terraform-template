@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
   printf '%s\n' \
-    'Usage: ./ops.sh k8s status [context] [namespace] [-a] [-n count] [--sort-by=cpu|mem] [--nodes]' \
+    'Usage: tfgo ops k8s status [context] [namespace] [-a] [-n count] [--sort-by=cpu|mem] [--nodes]' \
     'Defaults to the current namespace and the top 20 pods by CPU.'
 }
 

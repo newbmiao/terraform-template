@@ -2,15 +2,15 @@
 
 ## Project overview
 
-`base/` scopes + `infra/<team>/` + `config/<env>/`. Entrypoint **`./tf.sh`** (`b` = base, `i` = infra). Cloud-neutral scaffold; state per stack/env.
+`base/` scopes + `infra/<team>/` + `config/<env>/`. Entrypoint **`tfgo`** (`b` = base, `i` = infra). Cloud-neutral scaffold; state per stack/env.
 
 ## Commands
 
-Explicit `b` / `i` args — **never** `./tf.sh -i` or menus (humans).
+Use the global `tfgo` executable on PATH with explicit `b` or `i` arguments. Interactive menus are for humans only.
 
 ```bash
-./tf.sh b <scope> <cmd>
-./tf.sh i <team> <env> <cmd>
+tfgo b <scope> <cmd>
+tfgo i <team> <env> <cmd>
 ```
 
 Repeatable checks → commands documented in `tf/` or stack README. No ad-hoc shell loops in chat.
@@ -19,28 +19,28 @@ Repeatable checks → commands documented in `tf/` or stack README. No ad-hoc sh
 
 After `.tf` / `.tfvars` edits on a unit:
 
-1. `./tf.sh b <scope> fmt` or `./tf.sh i <team> <env> fmt`
+1. `tfgo b <scope> fmt` or `tfgo i <team> <env> fmt`
 2. Repeat with `validate`
 3. Repeat with `plan`: scoped `-target` when the address is known and the change is isolated; full stack when shared logic or uncertain blast radius may affect other resources
 
-If policy checks are enabled, prefer **tfpolicy** with TFE/HCP; otherwise use **Conftest + Rego**.
+Use **Conftest + Rego** for plan policy checks.
 
 ## Security considerations
 
 - No `apply`, `destroy`, CLI `import`, `refresh`, state `rm`/`mv`/`push`, or `-auto-approve`.
-- Never use targeted apply. User-run destroy follows the wrapper's explicit approval and target safeguards.
-- No raw `terraform`, interactive `./tf.sh`, or console/API writes for TF-managed resources.
+- Never use targeted apply. TFGo blocks destroy and automatic approval.
+- No raw `terraform`, interactive `tfgo`, or console/API writes for TF-managed resources.
 - No secret values in chat or commits.
 - No commits or PRs unless the user asks.
 
-For mutations, hand off one explicit `./tf.sh …` command; user runs it; stop.
+For mutations, hand off one explicit `tfgo …` command; user runs it; stop.
 
 ## Code style guidelines
 
 - Edit `.tf`, `.tfvars`, `moved {}` / `import {}` blocks; surgical diff; match the stack. CLI `import` remains user-run.
 - If uncertainty changes the result, ask one focused question; do not guess.
 - Use the simplest sufficient change; no speculative features, abstractions, or unrelated cleanup.
-- Read-only CLI: `output`, `state list`, `state show` via `./tf.sh`.
+- Read-only CLI: `output`, `state list`, `state show` via `tfgo`.
 - **base** before **infra** when both change.
 - Read Terraform first; one scoped live check only if code gaps.
 
@@ -59,6 +59,6 @@ Skip this review when the approach was already approved in this thread or the ta
 
 ## Handoff instructions
 
-Name stack/env and prod vs nonprod. Summarize plan; flag surprise destroys. One rollback line. One fenced apply/import/state `./tf.sh` for the user.
+Name stack/env and prod vs nonprod. Summarize plan; flag surprise destroys. One rollback line. One fenced apply/import/state `tfgo` for the user.
 
 More detail in stack READMEs and `tf/`.

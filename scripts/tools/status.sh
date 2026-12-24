@@ -4,29 +4,22 @@ set -euo pipefail
 
 case "${1:-}" in
   -h | --help)
-    printf '%s\n' 'Usage: ./ops.sh tools status'
+    printf '%s\n' 'Usage: tfgo ops tools status'
     exit 0
     ;;
 esac
 
 status=0
-for tool in bash python3 terraform; do
+for tool in bash terraform tfgo python3 dig; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf '%s: available\n' "$tool"
-  else
-    printf '%s: missing\n' "$tool"
-    status=1
+    continue
   fi
+  case "$tool" in
+    python3) reason="needed for Python scripts" ;;
+    dig) reason="needed for DNS checks" ;;
+    *) reason="required"; status=1 ;;
+  esac
+  printf '%s: missing (%s)\n' "$tool" "$reason"
 done
-
-if command -v fzf >/dev/null 2>&1; then
-  printf '%s\n' 'fzf: available'
-else
-  printf '%s\n' 'fzf: optional (numbered menu available)'
-fi
-if command -v dig >/dev/null 2>&1; then
-  printf '%s\n' 'dig: available'
-else
-  printf '%s\n' 'dig: optional (required for DNS checks)'
-fi
 exit "$status"

@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
   printf '%s\n' \
-    'Usage: ./ops.sh dns lookup <name> [A|AAAA|CNAME|MX|NS|TXT|SOA|SRV|CAA]' \
+    'Usage: tfgo ops dns lookup <name> [A|AAAA|CNAME|MX|NS|TXT|SOA|SRV|CAA]' \
     'Omit the record type to check A, CNAME, and _dnsauth TXT.'
 }
 
